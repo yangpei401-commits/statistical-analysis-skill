@@ -1,0 +1,354 @@
+{
+  "case_id": "example-toy-sqlite",
+  "status": "complete",
+  "input": {
+    "case": "examples/sqlite_case.json",
+    "case_found": true,
+    "data_file": "out/toy.sqlite",
+    "source": "sqlite",
+    "table": "measurements",
+    "schema": {
+      "measurements": {
+        "columns": [
+          {
+            "name": "id",
+            "type": "INTEGER",
+            "notnull": false,
+            "pk": true
+          },
+          {
+            "name": "group_name",
+            "type": "TEXT",
+            "notnull": true,
+            "pk": false
+          },
+          {
+            "name": "biomarker_ng_ml",
+            "type": "REAL",
+            "notnull": false,
+            "pk": false
+          },
+          {
+            "name": "unit",
+            "type": "TEXT",
+            "notnull": false,
+            "pk": false
+          }
+        ],
+        "ddl": "CREATE TABLE measurements (id INTEGER PRIMARY KEY, group_name TEXT NOT NULL, biomarker_ng_ml REAL, unit TEXT DEFAULT 'ng/mL')",
+        "rowcount": 37
+      }
+    }
+  },
+  "data_quality": {
+    "missing": {
+      "n_records": 37,
+      "n_missing_cells": 1,
+      "by_column": {
+        "biomarker_ng_ml": {
+          "n": 1,
+          "pct": 0.027
+        }
+      },
+      "rows_with_any_missing": 1,
+      "flags": {
+        "columns_over_30pct": [],
+        "rows_any_missing_pct": 0.027,
+        "rows_all_missing_pct": 0.0,
+        "rows_any_missing_over_50pct": false,
+        "high_missing_warning": false
+      },
+      "numeric_sentinel_candidates": {},
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况"
+    },
+    "duplicates": {
+      "n_before": 37,
+      "exact_duplicates": 0,
+      "exact_duplicate_rows_extra": 0,
+      "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
+    },
+    "change_log": [
+      {
+        "step": "summary",
+        "n_before": 37,
+        "n_after": 37,
+        "n_removed_total": 0
+      }
+    ]
+  },
+  "descriptive": {
+    "id": {
+      "n": 37,
+      "missing": 0,
+      "unit": null,
+      "mean": 19.0,
+      "std": 10.824355,
+      "median": 19.0,
+      "q1": 10.0,
+      "q3": 28.0,
+      "iqr": 18.0,
+      "min": 1.0,
+      "max": 37.0,
+      "skewness": 0.0,
+      "kurtosis": -1.2
+    },
+    "biomarker_ng_ml": {
+      "n": 36,
+      "missing": 1,
+      "unit": null,
+      "mean": 15.833333,
+      "std": 2.644131,
+      "median": 15.85,
+      "q1": 13.325,
+      "q3": 18.375,
+      "iqr": 5.05,
+      "min": 11.6,
+      "max": 20.2,
+      "skewness": -0.015627,
+      "kurtosis": -1.330675
+    }
+  },
+  "assumptions": {
+    "design": {
+      "type": "group_comparison",
+      "group": "group_name",
+      "target": "biomarker_ng_ml",
+      "outcome_type": "continuous",
+      "pairing": "independent",
+      "n_groups": 3
+    },
+    "normality": {
+      "control": {
+        "n": 12,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.976821,
+        "p_value": 0.967722,
+        "skewness": 0.042,
+        "kurtosis": -0.8233
+      },
+      "high_dose": {
+        "n": 13,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.96812,
+        "p_value": 0.870875,
+        "skewness": 0.3992,
+        "kurtosis": -0.3619
+      },
+      "low_dose": {
+        "n": 11,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.94587,
+        "p_value": 0.591738,
+        "skewness": 0.6255,
+        "kurtosis": 0.2141
+      }
+    },
+    "variance_homogeneity": {
+      "levene": {
+        "statistic": 0.010667,
+        "p_value": 0.989393,
+        "homogeneous": true,
+        "alpha": 0.05
+      },
+      "bartlett": {
+        "statistic": 0.030584,
+        "p_value": 0.984824,
+        "homogeneous": true,
+        "alpha": 0.05,
+        "valid_only_if_normal": true
+      }
+    }
+  },
+  "inference": {
+    "test": "one-way ANOVA",
+    "statistic": 202.677932,
+    "p_value": 2.92e-19,
+    "df_between": 2,
+    "df_within": 33,
+    "alpha": 0.05,
+    "decision": "reject_H0",
+    "posthoc": {
+      "method": "Tukey HSD",
+      "alpha": 0.05,
+      "pairs": [
+        {
+          "group1": "control",
+          "group2": "high_dose",
+          "mean_diff": 6.0186,
+          "p_adjusted": 0.0,
+          "ci_low": 5.2847,
+          "ci_high": 6.7525,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": -7.959,
+            "direction": "a_minus_b",
+            "hedges_g": -7.6966
+          }
+        },
+        {
+          "group1": "control",
+          "group2": "low_dose",
+          "mean_diff": 2.9508,
+          "p_adjusted": 0.0,
+          "ci_low": 2.1855,
+          "ci_high": 3.716,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": -4.0087,
+            "direction": "a_minus_b",
+            "hedges_g": -3.8638
+          }
+        },
+        {
+          "group1": "high_dose",
+          "group2": "low_dose",
+          "mean_diff": -3.0678,
+          "p_adjusted": 0.0,
+          "ci_low": -3.8189,
+          "ci_high": -2.3168,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": 4.1009,
+            "direction": "a_minus_b",
+            "hedges_g": 3.9595
+          }
+        }
+      ],
+      "table": "   Multiple Comparison of Means - Tukey HSD, FWER=0.05   \n=========================================================\n  group1    group2  meandiff p-adj  lower   upper  reject\n---------------------------------------------------------\n  control high_dose   6.0186   0.0  5.2847  6.7525   True\n  control  low_dose   2.9508   0.0  2.1855   3.716   True\nhigh_dose  low_dose  -3.0678   0.0 -3.8189 -2.3168   True\n---------------------------------------------------------"
+    }
+  },
+  "effect_sizes": {
+    "primary": {
+      "name": "omega_squared",
+      "value": 0.918062,
+      "direction": "omnibus (no direction)",
+      "ci_low": 0.8924,
+      "ci_high": 0.9517,
+      "interpretation": "large"
+    },
+    "all": {
+      "eta_squared": 0.924719,
+      "omega_squared": 0.918062,
+      "omega_squared_ci": {
+        "ci_low": 0.8924,
+        "ci_high": 0.9517,
+        "n_boot": 2000,
+        "alpha": 0.05
+      }
+    }
+  },
+  "confidence_intervals": {},
+  "interpretation": "在 α=0.05 下，3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
+  "charts": [
+    "group_comparison.png"
+  ],
+  "reproducibility": {
+    "python": "3.12.14",
+    "seed": 0,
+    "packages": {
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "statsmodels": "0.15.0",
+      "matplotlib": "3.11.2",
+      "seaborn": "0.13.2"
+    },
+    "missing_packages": [],
+    "script_path": "references/run_case.py",
+    "cleaned_data_path": "out/cleaned_data.csv",
+    "log_path": "out/run.log"
+  },
+  "evidence": [
+    {
+      "claim": "读取数据 37 行 × 4 列；列：id, group_name, biomarker_ng_ml, unit",
+      "source": "selfcheck-output\\toy.sqlite",
+      "location": "全表"
+    },
+    {
+      "claim": "SQLite 表 measurements 结构（列/类型/主键/行数）",
+      "source": "selfcheck-output\\toy.sqlite",
+      "location": "PRAGMA table_info + sqlite_master"
+    },
+    {
+      "claim": "缺失单元格 1 个；含缺失行 1 行",
+      "source": "selfcheck-output\\toy.sqlite",
+      "location": "detect_missing"
+    },
+    {
+      "claim": "完全重复 0 行（涉及），涉及重复多余行 0",
+      "source": "selfcheck-output\\toy.sqlite",
+      "location": "detect_duplicates"
+    },
+    {
+      "claim": "清洗后保存 37 行到 cleaned_data.csv；change_log 共 1 条",
+      "source": "selfcheck-output/sqlite-example-run\\cleaned_data.csv",
+      "location": "cleaned_data.csv / result.json:change_log"
+    },
+    {
+      "claim": "每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度",
+      "source": "result.json",
+      "location": "descriptive"
+    },
+    {
+      "claim": "各组正态性检验：Shapiro-Wilk p=0.9677 (normal); Shapiro-Wilk p=0.8709 (normal); Shapiro-Wilk p=0.5917 (normal)",
+      "source": "result.json",
+      "location": "assumptions.normality"
+    },
+    {
+      "claim": "方差齐性 Levene p=0.9894",
+      "source": "result.json",
+      "location": "assumptions.variance_homogeneity.levene"
+    },
+    {
+      "claim": "one-way ANOVA: statistic=202.677932, p=2.92e-19",
+      "source": "result.json",
+      "location": "inference"
+    },
+    {
+      "claim": "效应量 omega_squared=0.918062（large）",
+      "source": "result.json",
+      "location": "effect_sizes.primary"
+    },
+    {
+      "claim": "后验两两比较（校正后 p）",
+      "source": "result.json",
+      "location": "inference.posthoc.pairs"
+    },
+    {
+      "claim": "组间比较图（小提琴+抖动散点+均值 95% CI）",
+      "source": "selfcheck-output/sqlite-example-run\\group_comparison.png",
+      "location": "charts"
+    }
+  ],
+  "uncertainty": [],
+  "warnings": [],
+  "needs_human_review": [],
+  "change_log": [
+    {
+      "step": "summary",
+      "n_before": 37,
+      "n_after": 37,
+      "n_removed_total": 0
+    }
+  ],
+  "decision_trace": [
+    "读取数据：selfcheck-output\\toy.sqlite（37 行 × 4 列）",
+    "SQLite 表 'measurements' 列结构见 input.schema",
+    "清洗步骤：summary()",
+    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True"
+  ],
+  "generated_at": "2026-12-14T11:37:52.959735+00:00",
+  "contract_check": {
+    "checked": true,
+    "present": true,
+    "missing": [],
+    "n_fields": 7
+  },
+  "_note": "示意输出：由 references/run_case.py 在示例 SQLite (由 examples/make_sqlite_example.py 生成) 上生成，非正式案例结果"
+}
