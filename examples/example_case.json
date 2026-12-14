@@ -1,0 +1,15 @@
+{
+  "case_id": "example-toy-biomarker",
+  "task": "比较 control / low_dose / high_dose 三组的 biomarker_ng_ml 是否存在差异",
+  "data_file": "toy_groups.csv",
+  "analysis": {
+    "type": "group_comparison",
+    "group_column": "group",
+    "target_column": "biomarker_ng_ml"
+  },
+  "output_contract": {
+    "required": ["case_id", "status", "descriptive", "assumptions", "inference",
+                  "effect_sizes", "confidence_intervals", "interpretation", "change_log"]
+  },
+  "_note": "示意输入：合成玩具数据（toy_groups.csv），仅用于演示调用方式，非正式案例"
+}
