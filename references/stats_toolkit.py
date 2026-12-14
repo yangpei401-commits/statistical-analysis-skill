@@ -16,7 +16,8 @@ stats_toolkit.py — 可复用的统计分析与结果解读工具库（供 Agen
     import stats_toolkit as st
 
 依赖：numpy, scipy, pandas, statsmodels, matplotlib（seaborn 可选）。
-在无 scipy/statsmodels 的环境中，部分函数返回 {"error": ...} 并如实记录。
+推断检验依赖 scipy、回归/后验依赖 statsmodels；缺包时相关函数会抛出 ImportError
+或返回 {"error": ...}，调用方须把错误写入 warnings/status，不得伪造计算结果。
 """
 
 from __future__ import annotations
@@ -42,6 +43,52 @@ def _pval(p: float) -> float:
     if p < 1e-4:
         return float(f"{p:.3g}")
     return round(p, 6)
+
+
+def _num(x, nd: int = 6):
+    """数值安全格式化：非有限值（NaN/inf）返回 None。"""
+    if x is None:
+        return None
+    try:
+        v = float(x)
+    except Exception:
+        return x
+    if not np.isfinite(v):
+        return None
+    return round(v, nd) if nd is not None else v
+
+
+def _decision(p, alpha: float = 0.05) -> str:
+    """根据 p 值给出检验决策；p 缺失/非有限时返回 undefined。"""
+    if p is None:
+        return "undefined"
+    try:
+        pv = float(p)
+    except Exception:
+        return "undefined"
+    if not np.isfinite(pv):
+        return "undefined"
+    return "reject_H0" if pv < alpha else "fail_to_reject_H0"
+
+
+def _sanitize_json(obj):
+    """递归清洗 JSON 输出：NaN/inf -> None；numpy 标量/数组 -> 原生 Python 类型。"""
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json(v) for v in obj]
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        v = float(obj)
+        return v if np.isfinite(v) else None
+    if isinstance(obj, float):
+        return obj if np.isfinite(obj) else None
+    if isinstance(obj, np.ndarray):
+        return [_sanitize_json(v) for v in obj.tolist()]
+    return obj
 
 
 # ---------------------------------------------------------------------------
@@ -224,15 +271,29 @@ def detect_missing(df: pd.DataFrame, numeric_sentinels: Optional[Sequence[float]
                     hits[str(int(v)) if float(v).is_integer() else str(v)] = k
             if hits:
                 suspects[c] = hits
+    by_col = {c: {"n": int(v), "pct": round(float(v) / n, 4) if n else 0.0}
+              for c, v in per_col.items() if v > 0}
+    high_cols = [c for c, d in by_col.items() if d["pct"] > 0.30]
+    any_miss_rows = int(work.isna().any(axis=1).sum()) if n else 0
+    rows_any_pct = round(any_miss_rows / n, 4) if n else 0.0
+    rows_all_pct = round(float(work.isna().all(axis=1).mean()), 4) if n else 0.0
+    flags = {
+        "columns_over_30pct": high_cols,
+        "rows_any_missing_pct": rows_any_pct,
+        "rows_all_missing_pct": rows_all_pct,
+        "rows_any_missing_over_50pct": bool(rows_any_pct > 0.50),
+        "high_missing_warning": bool(high_cols or rows_any_pct > 0.50),
+    }
     return {
         "n_records": n,
         "n_missing_cells": int(work.isna().sum().sum()),
-        "by_column": {c: {"n": int(v), "pct": round(float(v) / n, 4) if n else 0.0}
-                      for c, v in per_col.items() if v > 0},
-        "rows_with_any_missing": int(work.isna().any(axis=1).sum()),
+        "by_column": by_col,
+        "rows_with_any_missing": any_miss_rows,
+        "flags": flags,
         "numeric_sentinel_candidates": suspects,
         "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后"
-                " 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失",
+                " 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；"
+                "flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况",
     }
 
 
@@ -462,14 +523,15 @@ def variance_homogeneity(groups: List[Sequence[float]], alpha: float = 0.05) -> 
     res: Dict[str, Any] = {}
     try:
         W, p = stats.levene(*g, center="median")
-        res["levene"] = {"statistic": round(float(W), 6), "p_value": _pval(p),
-                         "homogeneous": bool(p >= alpha), "alpha": alpha}
+        res["levene"] = {"statistic": _num(W), "p_value": _pval(p),
+                         "homogeneous": bool(np.isfinite(p) and p >= alpha), "alpha": alpha}
     except Exception as e:
         res["levene_error"] = str(e)
     try:
         T, p2 = stats.bartlett(*g)
-        res["bartlett"] = {"statistic": round(float(T), 6), "p_value": _pval(p2),
-                           "homogeneous": bool(p2 >= alpha), "alpha": alpha}
+        res["bartlett"] = {"statistic": _num(T), "p_value": _pval(p2),
+                           "homogeneous": bool(np.isfinite(p2) and p2 >= alpha), "alpha": alpha,
+                           "valid_only_if_normal": True}
     except Exception as e:
         res["bartlett_error"] = str(e)
     return res
@@ -492,9 +554,9 @@ def student_ttest(a, b, alpha: float = 0.05) -> Dict:
     from scipy import stats
     a = np.asarray(a, dtype=float); b = np.asarray(b, dtype=float)
     t, p = stats.ttest_ind(a, b, equal_var=True)
-    return {"test": "Student t", "statistic": round(float(t), 6), "p_value": _pval(p),
+    return {"test": "Student t", "statistic": _num(t), "p_value": _pval(p),
             "df": int(len(a) + len(b) - 2), "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0",
+            "decision": _decision(p, alpha),
             "equal_var_assumed": True}
 
 
@@ -503,9 +565,9 @@ def welch_ttest(a, b, alpha: float = 0.05) -> Dict:
     from scipy import stats
     a = np.asarray(a, dtype=float); b = np.asarray(b, dtype=float)
     t, p = stats.ttest_ind(a, b, equal_var=False)
-    return {"test": "Welch t", "statistic": round(float(t), 6), "p_value": _pval(p),
-            "df": round(_welch_df(a, b), 4), "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0",
+    return {"test": "Welch t", "statistic": _num(t), "p_value": _pval(p),
+            "df": _num(_welch_df(a, b), 4), "alpha": alpha,
+            "decision": _decision(p, alpha),
             "equal_var_assumed": False}
 
 
@@ -517,7 +579,7 @@ def paired_ttest(a, b, alpha: float = 0.05) -> Dict:
     d = a - b
     return {"test": "paired t", "statistic": round(float(t), 6), "p_value": _pval(p),
             "df": int(len(d) - 1), "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0",
+            "decision": _decision(p, alpha),
             "mean_diff": round(float(d.mean()), 6),
             "diff_normality": normality(pd.Series(d), alpha=alpha)["conclusion"]}
 
@@ -528,7 +590,7 @@ def mannwhitney(a, b, alpha: float = 0.05) -> Dict:
     a = np.asarray(a, dtype=float); b = np.asarray(b, dtype=float)
     u, p = stats.mannwhitneyu(a, b, alternative="two-sided")
     return {"test": "Mann-Whitney U", "statistic": round(float(u), 6), "p_value": _pval(p),
-            "alpha": alpha, "decision": "reject_H0" if p < alpha else "fail_to_reject_H0"}
+            "alpha": alpha, "decision": _decision(p, alpha)}
 
 
 def wilcoxon(a, b, alpha: float = 0.05) -> Dict:
@@ -538,7 +600,7 @@ def wilcoxon(a, b, alpha: float = 0.05) -> Dict:
     res = stats.wilcoxon(a, b)
     return {"test": "Wilcoxon signed-rank", "statistic": round(float(res.statistic), 6),
             "p_value": _pval(res.pvalue), "alpha": alpha,
-            "decision": "reject_H0" if res.pvalue < alpha else "fail_to_reject_H0"}
+            "decision": _decision(res.pvalue, alpha)}
 
 
 def oneway_anova(groups: List[Sequence[float]], alpha: float = 0.05) -> Dict:
@@ -547,7 +609,7 @@ def oneway_anova(groups: List[Sequence[float]], alpha: float = 0.05) -> Dict:
     f, p = stats.f_oneway(*[np.asarray(g, dtype=float) for g in groups])
     return {"test": "one-way ANOVA", "statistic": round(float(f), 6), "p_value": _pval(p),
             "df_between": len(groups) - 1, "df_within": int(sum(len(g) for g in groups) - len(groups)),
-            "alpha": alpha, "decision": "reject_H0" if p < alpha else "fail_to_reject_H0"}
+            "alpha": alpha, "decision": _decision(p, alpha)}
 
 
 def kruskal_wallis(groups: List[Sequence[float]], alpha: float = 0.05) -> Dict:
@@ -556,7 +618,7 @@ def kruskal_wallis(groups: List[Sequence[float]], alpha: float = 0.05) -> Dict:
     h, p = stats.kruskal(*[np.asarray(g, dtype=float) for g in groups])
     return {"test": "Kruskal-Wallis H", "statistic": round(float(h), 6), "p_value": _pval(p),
             "df": len(groups) - 1, "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0"}
+            "decision": _decision(p, alpha)}
 
 
 def friedman_test(groups, *more, alpha: float = 0.05) -> Dict:
@@ -571,7 +633,7 @@ def friedman_test(groups, *more, alpha: float = 0.05) -> Dict:
     stat, p = stats.friedmanchisquare(*arrs)
     return {"test": "Friedman", "statistic": round(float(stat), 6), "p_value": _pval(p),
             "df": len(arrs) - 1, "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0"}
+            "decision": _decision(p, alpha)}
 
 
 def repeated_measures_anova(df_long: pd.DataFrame, subject: str, within: str, value: str) -> Dict:
@@ -613,7 +675,7 @@ def fisher_exact(table_2x2, alpha: float = 0.05) -> Dict:
     orr, p = stats.fisher_exact(arr, alternative="two-sided")
     return {"test": "Fisher exact (2x2)", "odds_ratio": round(float(orr), 4),
             "p_value": _pval(p), "alpha": alpha,
-            "decision": "reject_H0" if p < alpha else "fail_to_reject_H0"}
+            "decision": _decision(p, alpha)}
 
 
 def odds_ratio_with_ci(table_2x2, level: float = 0.95) -> Dict:
@@ -677,17 +739,93 @@ def correlation(x, y, method: str = "auto", alpha: float = 0.05) -> Dict:
         reason = f"normality: x={nx}, y={ny} -> {method}"
     if method == "spearman":
         r, p = stats.spearmanr(xv, yv)
-        out = {"method": "Spearman", "r": round(float(r), 6), "p_value": _pval(p), "n": n}
+        out = {"method": "Spearman", "r": _num(r, 6), "p_value": _pval(p), "n": n}
     elif method == "kendall":
         r, p = stats.kendalltau(xv, yv)
-        out = {"method": "Kendall tau", "r": round(float(r), 6), "p_value": _pval(p), "n": n}
+        out = {"method": "Kendall tau", "r": _num(r, 6), "p_value": _pval(p), "n": n}
     else:
         r, p = stats.pearsonr(xv, yv)
-        out = {"method": "Pearson", "r": round(float(r), 6), "p_value": _pval(p), "n": n}
+        out = {"method": "Pearson", "r": _num(r, 6), "p_value": _pval(p), "n": n}
     out["selection_reason"] = reason
     out["alpha"] = alpha
     if n > 3:
-        out.update(corr_ci(float(r), n, alpha=alpha))
+        out.update(corr_ci(r, n, alpha=alpha))
+    return out
+
+
+def linear_regression(df: pd.DataFrame, y: str, x_cols: Sequence[str], alpha: float = 0.05,
+                      dummy_encode: bool = True) -> Dict:
+    """多元线性回归（OLS，statsmodels）。
+
+    - 仅使用 y 与 x_cols 涉及的列，按列表删缺失（报告删除行数）
+    - 分类/布尔预测变量自动 one-hot（drop_first=True），并记录在 dummy_encoded
+    - 返回：系数表（coef、std_err、t、p、95% CI）、R²、调整 R²、F 检验、
+      残差诊断（Shapiro 正态性、Durbin-Watson、Breusch-Pagan 异方差）、VIF
+    """
+    try:
+        import statsmodels.api as sm
+        from statsmodels.stats.outliers_influence import variance_inflation_factor
+        from statsmodels.stats.stattools import durbin_watson
+        from statsmodels.stats.diagnostic import het_breuschpagan
+    except Exception as e:
+        return {"test": "OLS multiple linear regression", "error": f"{type(e).__name__}: {e}",
+                "note": "需要 statsmodels"}
+    x_cols = list(x_cols)
+    cols = [y] + x_cols
+    missing_cols = [c for c in cols if c not in df.columns]
+    if missing_cols:
+        return {"test": "OLS multiple linear regression", "error": f"missing columns: {missing_cols}"}
+    sub = df[cols].copy()
+    n0 = len(sub)
+    sub = sub.dropna()
+    n_used = len(sub)
+    if n_used <= len(x_cols) + 1:
+        return {"test": "OLS multiple linear regression", "error": "有效样本量不足（n <= 预测变量数 + 1）",
+                "n_records": int(n0), "n_used": int(n_used)}
+    X = sub[x_cols].copy()
+    cat_cols = [c for c in x_cols
+                if (not pd.api.types.is_numeric_dtype(sub[c])) or pd.api.types.is_bool_dtype(sub[c])]
+    if dummy_encode and cat_cols:
+        X = pd.get_dummies(X, columns=cat_cols, drop_first=True, dtype=float)
+    X = X.astype(float)
+    X = sm.add_constant(X, has_constant="add")
+    yv = pd.to_numeric(sub[y], errors="coerce").astype(float)
+    model = sm.OLS(yv, X).fit()
+    ci = model.conf_int(alpha=alpha)
+    coef = []
+    for name in X.columns:
+        coef.append({"term": str(name), "coef": _num(model.params[name]),
+                     "std_err": _num(model.bse[name]), "t": _num(model.tvalues[name]),
+                     "p_value": _pval(model.pvalues[name]),
+                     "ci_low": _num(ci.loc[name, 0]), "ci_high": _num(ci.loc[name, 1])})
+    out: Dict[str, Any] = {
+        "test": "OLS multiple linear regression", "dependent": y, "predictors": [str(c) for c in X.columns],
+        "n_records": int(n0), "n_used": int(n_used), "n_dropped_missing": int(n0 - n_used),
+        "dummy_encoded": cat_cols, "alpha": alpha, "r2": _num(model.rsquared, 4),
+        "adj_r2": _num(model.rsquared_adj, 4), "f_statistic": _num(model.fvalue),
+        "f_p_value": _pval(model.f_pvalue), "decision": _decision(model.f_pvalue, alpha),
+        "coefficients": coef, "residual_tests": {},
+    }
+    resid = model.resid
+    try:
+        out["residual_tests"]["shapiro"] = normality(pd.Series(resid), alpha=alpha)
+        out["residual_tests"]["durbin_watson"] = _num(durbin_watson(resid), 4)
+        lm, lmp, _, _ = het_breuschpagan(resid, X)
+        out["residual_tests"]["breusch_pagan"] = {
+            "statistic": _num(lm), "p_value": _pval(lmp),
+            "homoscedastic": bool(np.isfinite(lmp) and lmp >= alpha) if lmp is not None else None,
+            "note": "H0=同方差；p<alpha 提示异方差，系数 CI 应使用稳健标准误 (HC3)"}
+    except Exception as e:
+        out["residual_tests_error"] = f"{type(e).__name__}: {e}"
+    try:
+        Xv = X.drop(columns=[c for c in ["const"] if c in X.columns])
+        if Xv.shape[1] >= 2:
+            vifs = [{"term": str(c), "vif": _num(variance_inflation_factor(Xv.values.astype(float), i), 3)}
+                    for i, c in enumerate(Xv.columns)]
+            out["vif"] = vifs
+            out["vif_note"] = "VIF>10 提示严重共线性，>5 需关注"
+    except Exception as e:
+        out["vif_error"] = f"{type(e).__name__}: {e}"
     return out
 
 
@@ -696,24 +834,32 @@ def correlation(x, y, method: str = "auto", alpha: float = 0.05) -> Dict:
 # ---------------------------------------------------------------------------
 
 def cohens_d(a, b, hedges: bool = True) -> Dict:
-    """两独立组 Cohen's d（合并 SD）；hedges=True 同时给 Hedges g 小样本校正。方向 a-b。"""
+    """两独立组 Cohen's d（合并 SD）；hedges=True 同时给 Hedges g 小样本校正。方向 a-b。
+
+    合并 SD = 0（组内零方差）时效应量无定义，返回 None 并附 note。
+    """
     a = np.asarray(a, dtype=float); b = np.asarray(b, dtype=float)
     n1, n2 = len(a), len(b)
     v1, v2 = np.var(a, ddof=1), np.var(b, ddof=1)
     sp = np.sqrt(((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2)) if (n1 + n2 - 2) > 0 else np.nan
-    d = (a.mean() - b.mean()) / sp if sp else np.nan
-    out = {"cohens_d": round(float(d), 4), "direction": "a_minus_b"}
+    if not np.isfinite(sp) or sp == 0:
+        return {"cohens_d": None, "direction": "a_minus_b",
+                "note": "pooled SD = 0（组内方差为 0），Cohen's d 无定义"}
+    d = (a.mean() - b.mean()) / sp
+    out = {"cohens_d": _num(d, 4), "direction": "a_minus_b"}
     if hedges:
         corr = 1 - 3 / (4 * (n1 + n2) - 9)
-        out["hedges_g"] = round(float(d * corr), 4)
+        out["hedges_g"] = _num(d * corr, 4)
     return out
 
 
 def cohens_dz_paired(a, b) -> Dict:
-    """配对设计的效应量 d_z（基于差值 SD）。"""
+    """配对设计的效应量 d_z（基于差值 SD）。差值 SD=0 时返回 None + note。"""
     d = np.asarray(a, dtype=float) - np.asarray(b, dtype=float)
     sd = d.std(ddof=1)
-    return {"cohens_dz": round(float(d.mean() / sd), 4) if sd else np.nan}
+    if not np.isfinite(sd) or sd == 0:
+        return {"cohens_dz": None, "note": "差值 SD = 0，d_z 无定义"}
+    return {"cohens_dz": _num(d.mean() / sd, 4)}
 
 
 def eta_squared(groups) -> Dict:
@@ -722,7 +868,7 @@ def eta_squared(groups) -> Dict:
     allv = np.concatenate(groups); grand = allv.mean()
     ss_b = sum(len(g) * (g.mean() - grand) ** 2 for g in groups)
     ss_t = ((allv - grand) ** 2).sum()
-    return {"eta_squared": round(float(ss_b / ss_t), 6) if ss_t else np.nan}
+    return {"eta_squared": _num(ss_b / ss_t, 6) if ss_t else None}
 
 
 def omega_squared(groups) -> Dict:
@@ -735,15 +881,88 @@ def omega_squared(groups) -> Dict:
     df_b = k - 1
     mse = ss_w / (N - k) if (N - k) > 0 else np.nan
     om = (ss_b - df_b * mse) / (ss_b + ss_w + mse) if np.isfinite(mse) else np.nan
-    return {"omega_squared": round(float(om), 6) if np.isfinite(om) else np.nan}
+    return {"omega_squared": _num(om, 6)}
+
+
+def _bootstrap_group_effect_ci(groups, fn_name: str, alpha: float = 0.05,
+                               n_boot: int = 2000, seed: int = 0) -> Dict:
+    """组间效应量（omega_squared / eta_squared）的 bootstrap CI：各组内有放回重抽样。"""
+    rng = np.random.default_rng(seed)
+    gs = [np.asarray(g, dtype=float) for g in groups]
+    fn = omega_squared if fn_name == "omega_squared" else eta_squared
+    est = []
+    for _ in range(n_boot):
+        bg = [rng.choice(g, size=len(g), replace=True) for g in gs]
+        v = fn(bg).get(fn_name)
+        if v is not None and np.isfinite(v):
+            est.append(v)
+    if not est:
+        return {"ci_low": None, "ci_high": None, "n_boot": n_boot, "alpha": alpha,
+                "note": "bootstrap 无有效估计（可能组内方差为 0）"}
+    lo, hi = np.percentile(est, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return {"ci_low": _num(lo, 4), "ci_high": _num(hi, 4), "n_boot": n_boot, "alpha": alpha}
+
+
+def omega_squared_ci(groups, alpha: float = 0.05, n_boot: int = 2000, seed: int = 0) -> Dict:
+    """omega^2 的 bootstrap 置信区间。"""
+    return _bootstrap_group_effect_ci(groups, "omega_squared", alpha=alpha, n_boot=n_boot, seed=seed)
+
+
+def eta_squared_ci(groups, alpha: float = 0.05, n_boot: int = 2000, seed: int = 0) -> Dict:
+    """eta^2 的 bootstrap 置信区间。"""
+    return _bootstrap_group_effect_ci(groups, "eta_squared", alpha=alpha, n_boot=n_boot, seed=seed)
+
+
+def epsilon_squared(groups) -> Dict:
+    """Kruskal-Wallis 对应的效应量 epsilon^2 = H / (n - 1)（0~1，越大组间差异越强）。"""
+    from scipy import stats
+    arrs = [np.asarray(g, dtype=float) for g in groups]
+    h, _ = stats.kruskal(*arrs)
+    n = sum(len(g) for g in arrs)
+    return {"epsilon_squared": _num(h / (n - 1), 6) if n > 1 else None}
+
+
+def interpret_effect_size(name: str, value) -> Optional[str]:
+    """按常用阈值把效应量翻译为 negligible / small / medium / large。"""
+    if value is None:
+        return None
+    try:
+        v = abs(float(value))
+    except Exception:
+        return None
+    if not np.isfinite(v):
+        return None
+    n = (name or "").lower()
+    if n in ("cohens_d", "hedges_g", "cohens_dz", "rank_biserial_r", "r", "rho", "spearman_r", "pearson_r"):
+        cuts = (0.2, 0.5, 0.8)
+    elif n in ("eta_squared", "omega_squared", "epsilon_squared", "r_squared"):
+        cuts = (0.01, 0.06, 0.14)
+    elif n in ("cramers_v",):
+        cuts = (0.1, 0.3, 0.5)
+    else:
+        return None
+    if v < cuts[0]:
+        return "negligible"
+    if v < cuts[1]:
+        return "small"
+    if v < cuts[2]:
+        return "medium"
+    return "large"
 
 
 def rank_biserial(a, b) -> Dict:
-    """Mann-Whitney 对应的秩双列相关（效应量，范围约 [-1, 1]）。"""
+    """Mann-Whitney 对应的秩双列相关（效应量，范围约 [-1, 1]）。
+
+    符号约定：正值表示 a 组倾向于更大（与 a-b 方向一致）。
+    公式 r = 2*U1/(n1*n2) - 1，U1 为 a 组的 Mann-Whitney U 统计量。
+    """
     from scipy import stats
+    a = np.asarray(a, dtype=float); b = np.asarray(b, dtype=float)
     n1, n2 = len(a), len(b)
     u, _ = stats.mannwhitneyu(a, b, alternative="two-sided")
-    return {"rank_biserial_r": round(float(1 - (2 * u) / (n1 * n2)), 4)}
+    if n1 == 0 or n2 == 0:
+        return {"rank_biserial_r": None}
+    return {"rank_biserial_r": _num(2.0 * u / (n1 * n2) - 1.0, 4)}
 
 
 def cramers_v(table) -> Dict:
@@ -754,7 +973,7 @@ def cramers_v(table) -> Dict:
     n = arr.sum()
     k = min(arr.shape) - 1
     v = np.sqrt(chi2 / (n * k)) if n > 0 and k > 0 else np.nan
-    return {"cramers_v": round(float(v), 4), "chi2": round(float(chi2), 6), "p_value": _pval(p)}
+    return {"cramers_v": _num(v, 4), "chi2": _num(chi2), "p_value": _pval(p)}
 
 
 # ---------------------------------------------------------------------------
@@ -803,15 +1022,21 @@ def cohens_d_ci(a, b, alpha: float = 0.05, n_boot: int = 2000, seed: int = 0) ->
         sp = np.sqrt(((len(aa) - 1) * v1 + (len(bb) - 1) * v2) / (len(aa) + len(bb) - 2))
         est.append((aa.mean() - bb.mean()) / sp if sp else np.nan)
     est = np.asarray(est); est = est[np.isfinite(est)]
+    if len(est) == 0:
+        return {"cohens_d_ci_low": None, "cohens_d_ci_high": None, "n_boot": n_boot, "alpha": alpha,
+                "note": "bootstrap 无有效估计（可能组内方差为 0）"}
     lo, hi = np.percentile(est, [100 * alpha / 2, 100 * (1 - alpha / 2)])
-    return {"cohens_d_ci_low": round(float(lo), 4), "cohens_d_ci_high": round(float(hi), 4),
+    return {"cohens_d_ci_low": _num(lo, 4), "cohens_d_ci_high": _num(hi, 4),
             "n_boot": n_boot, "alpha": alpha}
 
 
 def corr_ci(r: float, n: int, alpha: float = 0.05) -> Dict:
     """相关系数的 Fisher z 变换 CI。"""
     from scipy import stats
-    r = max(min(r, 0.999999), -0.999999)
+    if r is None or not np.isfinite(r) or n <= 3:
+        return {"ci_low": None, "ci_high": None, "alpha": alpha,
+                "note": "r 非有限或 n<=3，无法计算 CI"}
+    r = max(min(float(r), 0.999999), -0.999999)
     z = np.arctanh(r); zcrit = stats.norm.ppf(1 - alpha / 2)
     se = 1 / np.sqrt(max(n - 3, 1))
     return {"ci_low": round(float(np.tanh(z - zcrit * se)), 4),
@@ -848,16 +1073,31 @@ def bootstrap_ci(data: Sequence[float], stat: str = "mean", alpha: float = 0.05,
 # 10. 后验比较
 # ---------------------------------------------------------------------------
 
-def posthoc_tukey(groups, labels) -> Dict:
-    """ANOVA 显著后的 Tukey HSD（控制 FWER）。"""
+def posthoc_tukey(groups, labels, alpha: float = 0.05) -> Dict:
+    """ANOVA 显著后的 Tukey HSD（控制 FWER）。返回结构化 pairs（含校正 p、CI、配对效应量）。"""
     try:
         from statsmodels.stats.multicomp import pairwise_tukeyhsd
         vals = np.concatenate([np.asarray(g, dtype=float) for g in groups])
-        grp = np.concatenate([[lab] * len(g) for g, lab in zip(groups, labels)])
-        res = pairwise_tukeyhsd(vals, grp, alpha=0.05)
-        return {"method": "Tukey HSD", "table": str(res.summary())}
+        grp = np.concatenate([[str(lab)] * len(g) for g, lab in zip(groups, labels)])
+        res = pairwise_tukeyhsd(vals, grp, alpha=alpha)
+        summary = res.summary()
+        pairs = []
+        for r in summary.data[1:]:
+            # 行格式: group1, group2, meandiff, p-adj, lower, upper, reject
+            rej = r[6]
+            if isinstance(rej, str):
+                rej = rej.strip().lower() == "true"
+            pairs.append({"group1": str(r[0]), "group2": str(r[1]),
+                          "mean_diff": _num(r[2]), "p_adjusted": _pval(r[3]),
+                          "ci_low": _num(r[4]), "ci_high": _num(r[5]), "reject": bool(rej)})
+        by_label = {str(l): np.asarray(g, dtype=float) for l, g in zip(labels, groups)}
+        for pr in pairs:
+            a = by_label.get(pr["group1"]); b = by_label.get(pr["group2"])
+            if a is not None and b is not None:
+                pr["effect_size"] = cohens_d(a, b, hedges=True)
+        return {"method": "Tukey HSD", "alpha": alpha, "pairs": pairs, "table": str(summary)}
     except Exception as e:
-        return {"method": "Tukey HSD", "error": str(e)}
+        return {"method": "Tukey HSD", "error": f"{type(e).__name__}: {e}"}
 
 
 def posthoc_dunn(groups, labels) -> Dict:
@@ -990,7 +1230,8 @@ def build_result(case_id: str, *, status: str = "complete", input_meta=None, dat
 
 
 def write_result(result: Dict, out_path: str) -> str:
-    """写 result.json（UTF-8，无 ASCII 转义），并返回路径。"""
+    """写 result.json（UTF-8，无 ASCII 转义，严格 JSON：NaN/inf 转 None，numpy 标量转原生类型）。"""
+    clean = _sanitize_json(result)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2, default=str)
+        json.dump(clean, f, ensure_ascii=False, indent=2, default=str, allow_nan=False)
     return out_path
