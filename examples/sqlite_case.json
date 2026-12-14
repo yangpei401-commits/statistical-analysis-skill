@@ -1,0 +1,14 @@
+{
+  "case_id": "example-toy-sqlite",
+  "task": "从 SQLite 表 measurements 比较三组 biomarker_ng_ml（单位 ng/mL）是否有差异",
+  "data_file": "toy.sqlite",
+  "analysis": {
+    "type": "group_comparison",
+    "group_column": "group_name",
+    "target_column": "biomarker_ng_ml"
+  },
+  "output_contract": {
+    "required": ["case_id", "status", "data_quality", "inference", "effect_sizes", "interpretation", "change_log"]
+  },
+  "_note": "示意输入：先用 examples/make_sqlite_example.py 由 toy_groups.csv 生成 toy.sqlite；仅用于演示 SQLite 调用方式，非正式案例"
+}
