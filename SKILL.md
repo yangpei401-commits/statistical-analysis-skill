@@ -5,6 +5,8 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 # 统计分析与结果解读
 
+版本：1.2.0（变更见 `CHANGELOG.md`）
+
 把一份"不干净"的科研数据（实验记录、临床随访、组学结果、问卷导出、数据库查询结果）处理到"可以统计"的状态，按正确的假设与方法完成描述统计、推断统计、效应量、置信区间，并交付**能被他人复算、能读懂**的结果。
 
 ## 何时触发
@@ -100,7 +102,15 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 | 连续/有序关联 | 非正态 | Spearman ρ 或 Kendall τ | |
 | 分类-分类 | 期望频数 ≥5 | 卡方 | 报告 Cramér's V / OR |
 | 分类-分类 | 期望频数 <5 | Fisher 精确 | |
-| 连续结果 + 多预测 | 线性假设 | 多元线性回归 | 报告 R²、调整 R²、系数 CI、残差诊断、VIF |
+| 连续结果 + 多预测 | 线性假设 | 多元线性回归（OLS） | 报告 R²、调整 R²、系数 CI、残差诊断、VIF（用 `linear_regression`） |
+
+**回归报告要点**（`stats_toolkit.linear_regression(df, y, x_cols)`）：
+- 系数表：`term / coef / std_err / t / p_value / ci_low / ci_high`（方向与单位需结合数据字典解释）。
+- 拟合：`r2`、`adj_r2`、整体 `f_statistic / f_p_value`。
+- 残差诊断：Shapiro-Wilk（残差正态）、Durbin-Watson（≈2 无自相关）、Breusch-Pagan（p<α 提示异方差 → 用 HC3 稳健标准误）。
+- 共线性：VIF（>10 严重，>5 需关注）；分类预测变量自动 one-hot（drop_first），并记录 `dummy_encoded`。
+- 缺失：按列表删并报告 `n_dropped_missing`；不得静默插补。
+- 不要把相关写成因果；不要把 R² 高等同于模型可用于预测（需外部验证）。
 
 ### 第 6 步：多重比较校正
 
@@ -163,9 +173,11 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 ### 第 13 步：输出 result.json 与产物
 
-- 主结果写 `/app/output/result.json`（UTF-8），字段见 `references/output-schema.md`，必须含 `case_id` 与题面 `output_contract` 的全部字段。
+- 主结果写 `/app/output/result.json`（UTF-8，严格 JSON：无 NaN/Infinity），字段见 `references/output-schema.md`，必须含 `case_id` 与题面 `output_contract` 的全部字段；若某契约字段无法产出，置 `null` 并在 `warnings`/`needs_human_review` 说明。
 - 同时输出：清洗表 CSV、分析脚本、图片、`change_log`。
-- 每个案例返回**一份结构化结果**，含：输入标识、主结果、证据/来源定位、运行状态、不确定性。
+- 每个案例返回**一份结构化结果**，含：输入标识、主结果、证据/来源定位、运行状态、不确定性。`run_case.py` 会自动写入 `evidence`（`{claim, source, location}`）；手工分析时需逐条补全，例如：
+  `{"claim": "ANOVA p=2.9e-19", "source": "result.json", "location": "inference"}`、
+  `{"claim": "缺失 1 格", "source": "/input/data.csv", "location": "detect_missing"}`。
 - 部分完成必须诚实标注 `status=partial` 并写清"哪些没做、为什么、如何补"。
 
 ## 异常处理矩阵
@@ -178,7 +190,7 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 | 正态性/方差齐不满足 | 换非参数或稳健方法，并在 `assumptions` 记录为何换 |
 | 字段单位不明 | 不硬算；记录假设或追问 |
 | 数据库连接失败 / 查询失败 | 记录原始错误，输出 `status=failed` 的部分结果，不伪造数据 |
-| 依赖包缺失 | 尽量用 numpy 兜底；`stats_toolkit` 对不可用方法返回 `{"error": ...}`，如实记入 `warnings`，不伪造结果 |
+| 依赖包缺失 | `stats_toolkit` 的推断/回归函数依赖 scipy/statsmodels；缺包时函数会抛 ImportError 或返回 `{"error": ...}`，`run_case.py` 会捕获并写入 `status=partial` 的 result.json 与 `warnings`，不伪造结果 |
 
 ## 提交前自查清单
 
@@ -198,17 +210,20 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 > 资源路径以本 SKILL.md 所在目录为基准：安装后位于 `/skills/weekly-skill/`；
 > 若该目录下找不到 `references/`，直接用下方"最小代码骨架"（仅依赖 numpy/scipy/pandas）即可完成核心流程。
 
-- `references/stats_toolkit.py`（=`<SKILL_DIR>/references/stats_toolkit.py`）：可 `import` 的统计引擎，覆盖读取/清洗（缺失哨兵、异常值 flag-only、重复识别记账）、描述统计、正态性/方差齐性、t/Welch/配对 t/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量 ANOVA/卡方/Fisher/OR、Holm/BH-FDR 校正、自动相关、效应量、置信区间（Wilson/bootstrap）、绘图、`load_case`/`ensure_contract_fields`/`build_result`。
-- `references/run_case.py`：一键入口。读 `case.json` → 清洗 → 描述 → 假设检验 → 方法选择 → 效应量/CI → 图 → `result.json`；自动推断的列/类型会在 `decision_trace` 与 `needs_human_review` 标注。
+- `references/stats_toolkit.py`（=`<SKILL_DIR>/references/stats_toolkit.py`）：可 `import` 的统计引擎，覆盖读取/清洗（缺失哨兵含数值列候选与阈值标记、异常值 flag-only、重复识别记账）、描述统计、正态性/方差齐性、t/Welch/配对 t/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量 ANOVA/卡方/Fisher/OR、Holm/BH-FDR 校正、自动相关、**OLS 多元线性回归（`linear_regression`：系数 CI、R²、调整 R²、残差诊断、VIF）**、效应量（含 `interpret_effect_size`、`omega_squared_ci`、`epsilon_squared`）、置信区间（Wilson/bootstrap）、结构化后验（Tukey pairs）、绘图、`load_case`/`ensure_contract_fields`/`build_result`/`write_result`（严格 JSON，NaN→null）。
+- `references/run_case.py`：一键入口。读 `case.json` → 清洗 → 描述 → 假设检验 → 方法选择（分组比较 / 相关 / 回归）→ 效应量/CI → 图 → `result.json`（含 `evidence`、`decision_trace`、`contract_check`）；自动推断的列/类型会在 `decision_trace` 与 `needs_human_review` 标注；分析异常被捕获并写入 `status=partial`；支持清洗参数 `--numeric-sentinels --drop-duplicates-keys --drop-exact-duplicates --outlier-columns --outlier-action --drop-missing-how --impute`。
 - `references/output-schema.md`：`result.json` 完整字段定义与示意示例。
-- `examples/`：最小调用示例（合成玩具数据 `toy_groups.csv`、`example_case.json`、示意输出 `example_result.json`、`README.md`），**均为示意，非正式案例结果**。
+- `examples/`：最小调用示例（分组比较、回归、SQLite；合成玩具数据 + 示意输出），**均为示意，非正式案例结果**。
+- `tests/test_stats_toolkit.py`：自包含单元测试；`README.md` / `SUBMISSION.md` / `CHANGELOG.md`：说明与版本记录。
 
 一键调用：
 
 ```bash
 python <SKILL_DIR>/references/run_case.py --case /input/case.json --input-dir /input --out /app/output
-# 或显式指定列：
+# 显式指定列 / 分析类型：
 python <SKILL_DIR>/references/run_case.py --case /input/case.json --group-col species --target-col sepal_width --out /app/output
+python <SKILL_DIR>/references/run_case.py --case /input/case.json --analysis regression --y-col strength --x-cols cement,slag,ash,water,age --out /app/output
+python <SKILL_DIR>/references/run_case.py --case /input/case.json --x-col age --y-col strength --out /app/output
 ```
 
 最小代码骨架（`references/` 不可用时的降级路径）：
