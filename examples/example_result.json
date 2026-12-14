@@ -19,8 +19,15 @@
         }
       },
       "rows_with_any_missing": 1,
+      "flags": {
+        "columns_over_30pct": [],
+        "rows_any_missing_pct": 0.027,
+        "rows_all_missing_pct": 0.0,
+        "rows_any_missing_over_50pct": false,
+        "high_missing_warning": false
+      },
       "numeric_sentinel_candidates": {},
-      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失"
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况"
     },
     "duplicates": {
       "n_before": 37,
@@ -63,7 +70,10 @@
     "design": {
       "type": "group_comparison",
       "group": "group",
-      "target": "biomarker_ng_ml"
+      "target": "biomarker_ng_ml",
+      "outcome_type": "continuous",
+      "pairing": "independent",
+      "n_groups": 3
     },
     "normality": {
       "control": {
@@ -108,7 +118,8 @@
         "statistic": 0.030584,
         "p_value": 0.984824,
         "homogeneous": true,
-        "alpha": 0.05
+        "alpha": 0.05,
+        "valid_only_if_normal": true
       }
     }
   },
@@ -122,36 +133,76 @@
     "decision": "reject_H0",
     "posthoc": {
       "method": "Tukey HSD",
+      "alpha": 0.05,
+      "pairs": [
+        {
+          "group1": "control",
+          "group2": "high_dose",
+          "mean_diff": 6.0186,
+          "p_adjusted": 0.0,
+          "ci_low": 5.2847,
+          "ci_high": 6.7525,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": -7.959,
+            "direction": "a_minus_b",
+            "hedges_g": -7.6966
+          }
+        },
+        {
+          "group1": "control",
+          "group2": "low_dose",
+          "mean_diff": 2.9508,
+          "p_adjusted": 0.0,
+          "ci_low": 2.1855,
+          "ci_high": 3.716,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": -4.0087,
+            "direction": "a_minus_b",
+            "hedges_g": -3.8638
+          }
+        },
+        {
+          "group1": "high_dose",
+          "group2": "low_dose",
+          "mean_diff": -3.0678,
+          "p_adjusted": 0.0,
+          "ci_low": -3.8189,
+          "ci_high": -2.3168,
+          "reject": true,
+          "effect_size": {
+            "cohens_d": 4.1009,
+            "direction": "a_minus_b",
+            "hedges_g": 3.9595
+          }
+        }
+      ],
       "table": "   Multiple Comparison of Means - Tukey HSD, FWER=0.05   \n=========================================================\n  group1    group2  meandiff p-adj  lower   upper  reject\n---------------------------------------------------------\n  control high_dose   6.0186   0.0  5.2847  6.7525   True\n  control  low_dose   2.9508   0.0  2.1855   3.716   True\nhigh_dose  low_dose  -3.0678   0.0 -3.8189 -2.3168   True\n---------------------------------------------------------"
     }
   },
   "effect_sizes": {
-    "eta_squared": 0.924719,
-    "omega_squared": 0.918062
-  },
-  "confidence_intervals": {
-    "group_mean_ci": {
-      "control": {
-        "mean": 12.758333,
-        "ci_low": 12.284832,
-        "ci_high": 13.231835,
-        "alpha": 0.05
-      },
-      "high_dose": {
-        "mean": 18.776923,
-        "ci_low": 18.313968,
-        "ci_high": 19.239878,
-        "alpha": 0.05
-      },
-      "low_dose": {
-        "mean": 15.709091,
-        "ci_low": 15.221435,
-        "ci_high": 16.196747,
+    "primary": {
+      "name": "omega_squared",
+      "value": 0.918062,
+      "direction": "omnibus (no direction)",
+      "ci_low": 0.8924,
+      "ci_high": 0.9517,
+      "interpretation": "large"
+    },
+    "all": {
+      "eta_squared": 0.924719,
+      "omega_squared": 0.918062,
+      "omega_squared_ci": {
+        "ci_low": 0.8924,
+        "ci_high": 0.9517,
+        "n_boot": 2000,
         "alpha": 0.05
       }
     }
   },
-  "interpretation": "在 α=0.05 下，3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062）。是否具有实际意义需结合领域最小重要差值判断。",
+  "confidence_intervals": {},
+  "interpretation": "在 α=0.05 下，3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
   "charts": [
     "group_comparison.png"
   ],
@@ -171,7 +222,63 @@
     "cleaned_data_path": "out/cleaned_data.csv",
     "log_path": "out/run.log"
   },
-  "evidence": [],
+  "evidence": [
+    {
+      "claim": "读取数据 37 行 × 2 列；列：group, biomarker_ng_ml",
+      "source": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\60bd2d3a-6e5a-4c08-a6d6-1c0a97afcd5d\\submission\\examples\\toy_groups.csv",
+      "location": "全表"
+    },
+    {
+      "claim": "缺失单元格 1 个；含缺失行 1 行",
+      "source": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\60bd2d3a-6e5a-4c08-a6d6-1c0a97afcd5d\\submission\\examples\\toy_groups.csv",
+      "location": "detect_missing"
+    },
+    {
+      "claim": "完全重复 3 行（涉及），涉及重复多余行 2",
+      "source": "C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\60bd2d3a-6e5a-4c08-a6d6-1c0a97afcd5d\\submission\\examples\\toy_groups.csv",
+      "location": "detect_duplicates"
+    },
+    {
+      "claim": "清洗后保存 37 行到 cleaned_data.csv；change_log 共 2 条",
+      "source": "selfcheck-output/example-run\\cleaned_data.csv",
+      "location": "cleaned_data.csv / result.json:change_log"
+    },
+    {
+      "claim": "每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度",
+      "source": "result.json",
+      "location": "descriptive"
+    },
+    {
+      "claim": "各组正态性检验：Shapiro-Wilk p=0.9677 (normal); Shapiro-Wilk p=0.8709 (normal); Shapiro-Wilk p=0.5917 (normal)",
+      "source": "result.json",
+      "location": "assumptions.normality"
+    },
+    {
+      "claim": "方差齐性 Levene p=0.9894",
+      "source": "result.json",
+      "location": "assumptions.variance_homogeneity.levene"
+    },
+    {
+      "claim": "one-way ANOVA: statistic=202.677932, p=2.92e-19",
+      "source": "result.json",
+      "location": "inference"
+    },
+    {
+      "claim": "效应量 omega_squared=0.918062（large）",
+      "source": "result.json",
+      "location": "effect_sizes.primary"
+    },
+    {
+      "claim": "后验两两比较（校正后 p）",
+      "source": "result.json",
+      "location": "inference.posthoc.pairs"
+    },
+    {
+      "claim": "组间比较图（小提琴+抖动散点+均值 95% CI）",
+      "source": "selfcheck-output/example-run\\group_comparison.png",
+      "location": "charts"
+    }
+  ],
   "uncertainty": [],
   "warnings": [
     "存在完全重复行；无样本 ID 时可能是合法独立观测，未自动删除"
@@ -194,10 +301,10 @@
   ],
   "decision_trace": [
     "读取数据：C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\60bd2d3a-6e5a-4c08-a6d6-1c0a97afcd5d\\submission\\examples\\toy_groups.csv（37 行 × 2 列）",
-    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True",
-    "方法：one-way ANOVA；效应量：['eta_squared', 'omega_squared']"
+    "清洗步骤：duplicates_reported_not_removed(); summary()",
+    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True"
   ],
-  "generated_at": "2026-12-14T11:20:48.993189+00:00",
+  "generated_at": "2026-12-14T11:37:43.504235+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
