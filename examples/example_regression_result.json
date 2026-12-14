@@ -1,0 +1,288 @@
+{
+  "case_id": "example-toy-regression",
+  "status": "complete",
+  "input": {
+    "case": "examples/regression_case.json",
+    "case_found": true,
+    "data_file": "examples/toy_regression.csv",
+    "source": "table",
+    "path": "examples/toy_regression.csv"
+  },
+  "data_quality": {
+    "missing": {
+      "n_records": 30,
+      "n_missing_cells": 0,
+      "by_column": {},
+      "rows_with_any_missing": 0,
+      "flags": {
+        "columns_over_30pct": [],
+        "rows_any_missing_pct": 0.0,
+        "rows_all_missing_pct": 0.0,
+        "rows_any_missing_over_50pct": false,
+        "high_missing_warning": false
+      },
+      "numeric_sentinel_candidates": {},
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况"
+    },
+    "duplicates": {
+      "n_before": 30,
+      "exact_duplicates": 0,
+      "exact_duplicate_rows_extra": 0,
+      "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
+    },
+    "change_log": [
+      {
+        "step": "summary",
+        "n_before": 30,
+        "n_after": 30,
+        "n_removed_total": 0
+      }
+    ]
+  },
+  "descriptive": {
+    "x1": {
+      "n": 30,
+      "missing": 0,
+      "unit": null,
+      "mean": 5.337667,
+      "std": 2.654532,
+      "median": 5.02,
+      "q1": 3.07,
+      "q3": 7.615,
+      "iqr": 4.545,
+      "min": 1.39,
+      "max": 9.75,
+      "skewness": 0.084406,
+      "kurtosis": -1.277487
+    },
+    "x2": {
+      "n": 30,
+      "missing": 0,
+      "unit": null,
+      "mean": 2.554667,
+      "std": 1.428826,
+      "median": 2.835,
+      "q1": 1.4775,
+      "q3": 3.835,
+      "iqr": 2.3575,
+      "min": 0.13,
+      "max": 4.99,
+      "skewness": -0.22133,
+      "kurtosis": -1.103646
+    },
+    "y": {
+      "n": 30,
+      "missing": 0,
+      "unit": null,
+      "mean": 9.666,
+      "std": 6.048943,
+      "median": 9.78,
+      "q1": 5.49,
+      "q3": 13.4725,
+      "iqr": 7.9825,
+      "min": -2.05,
+      "max": 22.62,
+      "skewness": 0.120413,
+      "kurtosis": -0.434235
+    }
+  },
+  "assumptions": {
+    "design": {
+      "type": "regression",
+      "y": "y",
+      "x": [
+        "x1",
+        "x2"
+      ]
+    }
+  },
+  "inference": {
+    "test": "OLS multiple linear regression",
+    "dependent": "y",
+    "predictors": [
+      "const",
+      "x1",
+      "x2"
+    ],
+    "n_records": 30,
+    "n_used": 30,
+    "n_dropped_missing": 0,
+    "dummy_encoded": [],
+    "alpha": 0.05,
+    "r2": 0.9879,
+    "adj_r2": 0.987,
+    "f_statistic": 1103.932818,
+    "f_p_value": 1.28e-26,
+    "decision": "reject_H0",
+    "coefficients": [
+      {
+        "term": "const",
+        "coef": 2.373978,
+        "std_err": 0.369139,
+        "t": 6.43112,
+        "p_value": 6.85e-07,
+        "ci_low": 1.616567,
+        "ci_high": 3.131389
+      },
+      {
+        "term": "x1",
+        "coef": 2.097329,
+        "std_err": 0.048208,
+        "t": 43.505678,
+        "p_value": 1.53e-26,
+        "ci_low": 1.998414,
+        "ci_high": 2.196244
+      },
+      {
+        "term": "x2",
+        "coef": -1.527723,
+        "std_err": 0.089563,
+        "t": -17.057488,
+        "p_value": 5.52e-16,
+        "ci_low": -1.711491,
+        "ci_high": -1.343954
+      }
+    ],
+    "residual_tests": {
+      "shapiro": {
+        "n": 30,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.939999,
+        "p_value": 0.090955,
+        "skewness": 0.5497,
+        "kurtosis": -0.276
+      },
+      "durbin_watson": 2.2939,
+      "breusch_pagan": {
+        "statistic": 0.236447,
+        "p_value": 0.888497,
+        "homoscedastic": true,
+        "note": "H0=同方差；p<alpha 提示异方差，系数 CI 应使用稳健标准误 (HC3)"
+      }
+    },
+    "vif": [
+      {
+        "term": "x1",
+        "vif": 1.0
+      },
+      {
+        "term": "x2",
+        "vif": 1.0
+      }
+    ],
+    "vif_note": "VIF>10 提示严重共线性，>5 需关注"
+  },
+  "effect_sizes": {
+    "primary": {
+      "name": "r_squared",
+      "value": 0.9879,
+      "direction": "variance explained (omnibus)",
+      "ci_low": null,
+      "ci_high": null,
+      "interpretation": "large"
+    },
+    "all": {
+      "r2": 0.9879,
+      "adj_r2": 0.987
+    }
+  },
+  "confidence_intervals": {},
+  "interpretation": "OLS 回归（n=30）：R²=0.9879，调整 R²=0.987，整体 F=1103.932818 (p=1.28e-26)。系数方向与大小见 inference.coefficients；是否具有实际意义需结合领域阈值，并检查残差正态性/同方差/VIF 诊断。",
+  "charts": [
+    "regression_scatter.png"
+  ],
+  "reproducibility": {
+    "python": "3.12.14",
+    "seed": 0,
+    "packages": {
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "statsmodels": "0.15.0",
+      "matplotlib": "3.11.2",
+      "seaborn": "0.13.2"
+    },
+    "missing_packages": [],
+    "script_path": "references/run_case.py",
+    "cleaned_data_path": "out/cleaned_data.csv",
+    "log_path": "out/run.log"
+  },
+  "evidence": [
+    {
+      "claim": "读取数据 30 行 × 3 列；列：x1, x2, y",
+      "source": "submission/examples\\toy_regression.csv",
+      "location": "全表"
+    },
+    {
+      "claim": "缺失单元格 0 个；含缺失行 0 行",
+      "source": "submission/examples\\toy_regression.csv",
+      "location": "detect_missing"
+    },
+    {
+      "claim": "完全重复 0 行（涉及），涉及重复多余行 0",
+      "source": "submission/examples\\toy_regression.csv",
+      "location": "detect_duplicates"
+    },
+    {
+      "claim": "清洗后保存 30 行到 cleaned_data.csv；change_log 共 1 条",
+      "source": "selfcheck-output/regression-run\\cleaned_data.csv",
+      "location": "cleaned_data.csv / result.json:change_log"
+    },
+    {
+      "claim": "每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度",
+      "source": "result.json",
+      "location": "descriptive"
+    },
+    {
+      "claim": "OLS 回归 R²=0.9879, adjR²=0.987, n=30",
+      "source": "result.json",
+      "location": "inference"
+    },
+    {
+      "claim": "系数 const=2.373978 (95% CI [1.616567, 3.131389], p=6.85e-07)",
+      "source": "result.json",
+      "location": "inference.coefficients[const]"
+    },
+    {
+      "claim": "系数 x1=2.097329 (95% CI [1.998414, 2.196244], p=1.53e-26)",
+      "source": "result.json",
+      "location": "inference.coefficients[x1]"
+    },
+    {
+      "claim": "系数 x2=-1.527723 (95% CI [-1.711491, -1.343954], p=5.52e-16)",
+      "source": "result.json",
+      "location": "inference.coefficients[x2]"
+    },
+    {
+      "claim": "散点图 y vs x1",
+      "source": "selfcheck-output/regression-run\\regression_scatter.png",
+      "location": "charts"
+    }
+  ],
+  "uncertainty": [],
+  "warnings": [],
+  "needs_human_review": [],
+  "change_log": [
+    {
+      "step": "summary",
+      "n_before": 30,
+      "n_after": 30,
+      "n_removed_total": 0
+    }
+  ],
+  "decision_trace": [
+    "读取数据：submission/examples\\toy_regression.csv（30 行 × 3 列）",
+    "清洗步骤：summary()",
+    "回归：y=y, x=['x1', 'x2']；R²=0.9879, adj R²=0.987"
+  ],
+  "generated_at": "2026-12-14T11:37:47.623215+00:00",
+  "contract_check": {
+    "checked": true,
+    "present": true,
+    "missing": [],
+    "n_fields": 8
+  },
+  "_note": "示意输出：由 references/run_case.py 在合成玩具数据 (examples/toy_regression.csv) 上生成，非正式案例结果"
+}
