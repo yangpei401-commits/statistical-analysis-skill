@@ -1,0 +1,15 @@
+{
+  "case_id": "example-toy-regression",
+  "task": "用 x1、x2 预测 y 的多元线性回归（OLS），报告系数、R²、残差诊断",
+  "data_file": "toy_regression.csv",
+  "analysis": {
+    "type": "regression",
+    "y": "y",
+    "x": ["x1", "x2"]
+  },
+  "output_contract": {
+    "required": ["case_id", "status", "descriptive", "inference", "effect_sizes",
+                  "confidence_intervals", "interpretation", "change_log"]
+  },
+  "_note": "示意输入：合成玩具数据（toy_regression.csv），仅用于演示回归调用方式，非正式案例"
+}
