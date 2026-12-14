@@ -1,0 +1,208 @@
+{
+  "case_id": "example-toy-biomarker",
+  "status": "complete",
+  "input": {
+    "case": "examples/example_case.json",
+    "case_found": true,
+    "data_file": "examples/toy_groups.csv",
+    "source": "table",
+    "path": "examples/toy_groups.csv"
+  },
+  "data_quality": {
+    "missing": {
+      "n_records": 37,
+      "n_missing_cells": 1,
+      "by_column": {
+        "biomarker_ng_ml": {
+          "n": 1,
+          "pct": 0.027
+        }
+      },
+      "rows_with_any_missing": 1,
+      "numeric_sentinel_candidates": {},
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失"
+    },
+    "duplicates": {
+      "n_before": 37,
+      "exact_duplicates": 3,
+      "exact_duplicate_rows_extra": 2,
+      "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
+    },
+    "change_log": [
+      {
+        "step": "duplicates_reported_not_removed",
+        "exact_duplicates_involved": 3,
+        "note": "未删除；无样本ID时重复可能是独立观测，需人工确认后再决定"
+      },
+      {
+        "step": "summary",
+        "n_before": 37,
+        "n_after": 37,
+        "n_removed_total": 0
+      }
+    ]
+  },
+  "descriptive": {
+    "biomarker_ng_ml": {
+      "n": 36,
+      "missing": 1,
+      "unit": null,
+      "mean": 15.833333,
+      "std": 2.644131,
+      "median": 15.85,
+      "q1": 13.325,
+      "q3": 18.375,
+      "iqr": 5.05,
+      "min": 11.6,
+      "max": 20.2,
+      "skewness": -0.015627,
+      "kurtosis": -1.330675
+    }
+  },
+  "assumptions": {
+    "design": {
+      "type": "group_comparison",
+      "group": "group",
+      "target": "biomarker_ng_ml"
+    },
+    "normality": {
+      "control": {
+        "n": 12,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.976821,
+        "p_value": 0.967722,
+        "skewness": 0.042,
+        "kurtosis": -0.8233
+      },
+      "high_dose": {
+        "n": 13,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.96812,
+        "p_value": 0.870875,
+        "skewness": 0.3992,
+        "kurtosis": -0.3619
+      },
+      "low_dose": {
+        "n": 11,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.94587,
+        "p_value": 0.591738,
+        "skewness": 0.6255,
+        "kurtosis": 0.2141
+      }
+    },
+    "variance_homogeneity": {
+      "levene": {
+        "statistic": 0.010667,
+        "p_value": 0.989393,
+        "homogeneous": true,
+        "alpha": 0.05
+      },
+      "bartlett": {
+        "statistic": 0.030584,
+        "p_value": 0.984824,
+        "homogeneous": true,
+        "alpha": 0.05
+      }
+    }
+  },
+  "inference": {
+    "test": "one-way ANOVA",
+    "statistic": 202.677932,
+    "p_value": 2.92e-19,
+    "df_between": 2,
+    "df_within": 33,
+    "alpha": 0.05,
+    "decision": "reject_H0",
+    "posthoc": {
+      "method": "Tukey HSD",
+      "table": "   Multiple Comparison of Means - Tukey HSD, FWER=0.05   \n=========================================================\n  group1    group2  meandiff p-adj  lower   upper  reject\n---------------------------------------------------------\n  control high_dose   6.0186   0.0  5.2847  6.7525   True\n  control  low_dose   2.9508   0.0  2.1855   3.716   True\nhigh_dose  low_dose  -3.0678   0.0 -3.8189 -2.3168   True\n---------------------------------------------------------"
+    }
+  },
+  "effect_sizes": {
+    "eta_squared": 0.924719,
+    "omega_squared": 0.918062
+  },
+  "confidence_intervals": {
+    "group_mean_ci": {
+      "control": {
+        "mean": 12.758333,
+        "ci_low": 12.284832,
+        "ci_high": 13.231835,
+        "alpha": 0.05
+      },
+      "high_dose": {
+        "mean": 18.776923,
+        "ci_low": 18.313968,
+        "ci_high": 19.239878,
+        "alpha": 0.05
+      },
+      "low_dose": {
+        "mean": 15.709091,
+        "ci_low": 15.221435,
+        "ci_high": 16.196747,
+        "alpha": 0.05
+      }
+    }
+  },
+  "interpretation": "在 α=0.05 下，3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062）。是否具有实际意义需结合领域最小重要差值判断。",
+  "charts": [
+    "group_comparison.png"
+  ],
+  "reproducibility": {
+    "python": "3.12.14",
+    "seed": 0,
+    "packages": {
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "statsmodels": "0.15.0",
+      "matplotlib": "3.11.2",
+      "seaborn": "0.13.2"
+    },
+    "missing_packages": [],
+    "script_path": "references/run_case.py",
+    "cleaned_data_path": "out/cleaned_data.csv",
+    "log_path": "out/run.log"
+  },
+  "evidence": [],
+  "uncertainty": [],
+  "warnings": [
+    "存在完全重复行；无样本 ID 时可能是合法独立观测，未自动删除"
+  ],
+  "needs_human_review": [
+    "完全重复行是否为重复录入"
+  ],
+  "change_log": [
+    {
+      "step": "duplicates_reported_not_removed",
+      "exact_duplicates_involved": 3,
+      "note": "未删除；无样本ID时重复可能是独立观测，需人工确认后再决定"
+    },
+    {
+      "step": "summary",
+      "n_before": 37,
+      "n_after": 37,
+      "n_removed_total": 0
+    }
+  ],
+  "decision_trace": [
+    "读取数据：C:\\Users\\13342\\.bohrium\\desktop\\prod\\sessions\\60bd2d3a-6e5a-4c08-a6d6-1c0a97afcd5d\\submission\\examples\\toy_groups.csv（37 行 × 2 列）",
+    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True",
+    "方法：one-way ANOVA；效应量：['eta_squared', 'omega_squared']"
+  ],
+  "generated_at": "2026-12-14T11:20:48.993189+00:00",
+  "contract_check": {
+    "checked": true,
+    "present": true,
+    "missing": [],
+    "n_fields": 9
+  },
+  "_note": "示意输出：由 references/run_case.py 在合成玩具数据 (examples/toy_groups.csv) 上生成，非正式案例结果"
+}
