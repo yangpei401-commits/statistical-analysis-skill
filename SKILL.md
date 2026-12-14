@@ -1,0 +1,231 @@
+---
+name: statistical-analysis
+description: 科研数据统计分析与结果解读。当任务需要对科研数据做清洗（缺失值、异常值、重复记录）、描述统计、推断统计（假设检验、t 检验、Welch 检验、Mann-Whitney、方差分析 ANOVA、Kruskal-Wallis、非参数检验、多重比较校正）、效应量、置信区间、图表选择、结果解释，或从 CSV/Excel/SQLite 数据库读取字段并产出可复核的 result.json 时使用。覆盖统计假设检验、方法选择、单位与字段口径、代码执行与可复现性。Use when the task involves statistical analysis, hypothesis testing, effect size, confidence interval, data cleaning (missing values, outliers, duplicates), or interpretation of research data results.
+---
+
+# 统计分析与结果解读
+
+把一份"不干净"的科研数据（实验记录、临床随访、组学结果、问卷导出、数据库查询结果）处理到"可以统计"的状态，按正确的假设与方法完成描述统计、推断统计、效应量、置信区间，并交付**能被他人复算、能读懂**的结果。
+
+## 何时触发
+
+任务描述出现以下任一关键词/意图时，按本 Skill 执行：
+
+- 数据清洗：缺失值、异常值、重复记录、去重、单位换算、字段类型
+- 描述统计：均值、标准差、中位数、分位数、样本量、分布形态
+- 推断统计：两组/多组比较、t 检验、方差分析(ANOVA)、非参数检验、相关、回归、卡方
+- 效应量：Cohen's d、Hedges' g、η²/ω²、r、Cramér's V、比值比
+- 置信区间、假设检验、正态性、方差齐性、多重比较
+- 结果解读、统计显著 vs 实际意义、p 值、显著性
+
+## 硬性规则（先记住，再动手）
+
+1. **缺失值绝不当作 0**，也不静默整行删除；必须报告"删了多少、为什么、剩多少"。数值列里的 `-999/999` 等哨兵先报告、经确认后再按缺失处理。
+2. **异常值先识别、先说明，默认只标记不修改**；只有确认是录入错误才更正/缩尾/删除，并记录决策理由与个数。
+3. **重复记录要区分"重复录入"与"独立观测"**：有样本 ID 时按 ID 去重；没有 ID 的完全重复行（例如不同试件恰好相同配比）只报告、不擅自删除，结合上下文/人工确认后再决定。去重必须报告前后样本量。
+4. **先做假设检验，再选方法**：正态性、方差齐性、独立/配对、两组/多组，都检查完再定检验。
+5. **绝不把三组数据塞进两样本 t 检验**；多组比较必须用 ANOVA/Kruskal-Wallis + 多重比较校正。
+6. **报告里必须有效应量 + 方向 + 置信区间**，不能只有 p 值；p=0.04 不等于"证明有效"。
+7. **多重比较必须校正**（Bonferroni/Holm/BH-FDR），并说明用哪种。
+8. **代码必须可复现**：显式设随机种子、记录包版本、保存脚本与日志、中间产物落盘。
+9. **数据库/表格字段必须交代单位与类型**（μg 还是 mg、字符串还是数值、NULL 语义）。
+10. **区分统计显著与实际意义**；标注适用边界、剩余不确定性和需要人工确认的环节。
+
+## 七类情形的处置索引（题面必覆盖）
+
+| 情形 | 本 Skill 的处置 | 工具函数 / 章节 |
+|-|-|-|
+| 缺失值 | 字符串哨兵归一 + 数值哨兵候选报告 + 三选一处理 + change_log | `detect_missing` / `clean_table`（第 1、2 步） |
+| 异常值 | IQR/MAD 稳健识别；默认只标记不修改；动作显式记录 | `detect_outliers` / `clean_table(outlier_action=...)`（第 2 步） |
+| 重复记录 | 区分重复录入与独立观测；有 ID 才按 ID 去重；默认只报告 | `detect_duplicates` / `clean_table`（第 2 步） |
+| 统计假设 | Shapiro-Wilk（n>5000 用 D'Agostino K²）/ Levene / Bartlett，先检验后选方法 | `normality` / `variance_homogeneity`（第 4–5 步） |
+| 图表选择 | 分布/比较/关系选择表；误差棒用 95% CI；小样本画散点 | `save_group_comparison` / `save_distribution` / `save_scatter`（第 9 步） |
+| 代码运行 | 种子、包版本、脚本、日志、清洗表落盘；result.json 引用路径 | `record_environment` / reproducibility（第 11 步） |
+| 数据库字段 | PRAGMA table_info、DDL、类型/单位/NULL、确切 SQL 与失败记录 | `sqlite_schema` / `query_sqlite`（第 12 步） |
+
+## 标准工作流
+
+### 第 0 步：读取输入与输出契约
+
+- 读 `/input/case.json` 与 `task.md`（若任务在 `/app/work` 下则读对应路径）。它们是**事实依据**，不依据标签补造数据。可用 `stats_toolkit.load_case("/input/case.json")` 规范化读取 `case_id`、`task`、`data_files`、`output_contract`。
+- 从 `case.json` 取出 `case_id`、任务要求、数据文件路径、数据字典、以及 `output_contract`（若存在）。
+- 若题面给了 `output_contract` 字段清单，最终 `result.json` 必须**逐字段包含**这些字段，外加下方统一 schema；写出前用 `stats_toolkit.ensure_contract_fields(result, contract)` 自检，缺字段则补或在 `status=partial` + `warnings` 说明。
+- 工作目录用 `/app/work`，最终结果与可编辑产物写到 `/app/output`。
+
+### 第 1 步：数据字典与字段语义
+
+- 先读数据字典/README/表头，确认每列：**含义、类型（数值/分类/日期）、单位、缺失编码、主键/去重键**。
+- 缺失值可能被编码为 `NA`、空串、`-999`、`999`、`unknown`、`Inf` 等——先用 `detect_missing()` 归一化字符串哨兵并查看 `numeric_sentinel_candidates`（数值列中的 `-999/-9999/999/9999/99999` 候选）；确认是缺失编码后，用 `clean_table(numeric_sentinels=[...])` 显式转换并记账。
+- 单位不明时**不要硬算**：若确需数值比较，明确假设并在 `uncertainty` 中记录"单位未在数据字典中说明，按 X 解释"；能追问则先追问。
+- SQLite/数据库：用 `PRAGMA table_info(t)` 与 `.schema` 读列名/类型/主键/外键（见 `references/stats_toolkit.py` 的 `sqlite_schema` / `query_sqlite`）。
+
+### 第 2 步：数据清洗（带变更日志，绝不静默）
+
+对每步记录 `change_log`：`{step, n_before, n_after, n_removed, rule}`。
+
+- **缺失值**：逐列报告缺失数/比例（`detect_missing`）。处理三选一并记账：(a) 整行删除（`drop_missing_how="any"`，报告删除行数）；(b) 插补（`impute="mean|median|mode"`，或 MICE；说明方法与理由，并记入不确定性）；(c) 保留给能处理 NA 的方法（默认）。单列缺失 >30% 或单行缺失 >50% 时必须标记，不得静默插补。
+- **异常值**：用稳健方法检测（1.5×IQR 或 MAD，默认 IQR；`detect_outliers`）。`clean_table(outlier_action=...)` 默认 **`"flag"`（只标记不修改）**，可选 `"winsorize" | "drop" | "keep"`。先判断是录入错误还是真实极端值，再决定动作并记录方法与个数。z 分数因受异常值影响，仅在确认接近正态时用。
+- **重复记录**：用 `detect_duplicates` 检测完全重复行与按主键重复。`clean_table` 默认**只报告不删除**；只有显式传 `drop_duplicates_keys=[样本ID列]` 或 `drop_exact_duplicates=True`（并已确认是重复录入）才删。无 ID 的完全重复可能是合法独立观测（如不同试件同配比），须人工确认后再决定。
+- 清洗后保存清洗表（CSV），作为可复核的中间产物。
+
+### 第 3 步：描述统计
+
+对每个数值变量报告（`describe`）：**n、缺失数、均值、标准差、中位数、Q1/Q3、IQR、min/max、偏度、峰度**；分类变量报告各水平频数与比例。每个统计量写清**口径与单位**（例如"strength 单位 MPa，n=1030，缺失 0"）。
+
+### 第 4 步：研究设计与假设检验
+
+先回答四个问题，再选方法：
+
+1. 结果变量是**连续**还是**分类**？
+2. 组间是**独立**还是**配对/重复测量**？
+3. 有几组？2 组还是 >2 组？
+4. 每组是否**近似正态**（Shapiro-Wilk，n≤5000；n>5000 用 D'Agostino K²，并看 QQ 图与偏度/峰度）？方差是否**齐**（Levene，默认；Bartlett 仅在正态时用）？
+
+用 `normality()` 与 `variance_homogeneity()` 得到证据，把结论写进 `assumptions`，不要凭感觉。
+
+### 第 5 步：方法选择（决策表）
+
+| 数据情形 | 满足条件 | 用 | 备注 |
+|-|-|-|-|
+| 两组独立，连续 | 正态 + 方差齐 | Student t | 报告 t、df、p |
+| 两组独立，连续 | 正态（方差不齐或不确定） | **Welch t（默认推荐）** | 不需方差齐 |
+| 两组独立，连续 | 非正态 / 小样本有离群 | Mann-Whitney U | 报告 U、p、秩双列相关 r |
+| 两组配对，连续 | 差值近似正态 | 配对 t | 报告 t、df、p |
+| 两组配对，连续 | 差值非正态 | Wilcoxon 符号秩 | |
+| 多组独立，连续 | 正态 + 方差齐 | 单因素 ANOVA | 显著后 Tukey HSD |
+| 多组独立，连续 | 非正态 / 方差不齐 | Kruskal-Wallis H | 显著后 Dunn（校正） |
+| 多组重复测量 | 球形性满足 | 重复测量 ANOVA | Mauchly + Greenhouse-Geisser |
+| 多组重复测量 | 球形性不满足/非正态 | Friedman | 后验 Nemenyi/Dunn |
+| 连续-连续关联 | 双变量正态 | Pearson r | 报告 r + 95% CI |
+| 连续/有序关联 | 非正态 | Spearman ρ 或 Kendall τ | |
+| 分类-分类 | 期望频数 ≥5 | 卡方 | 报告 Cramér's V / OR |
+| 分类-分类 | 期望频数 <5 | Fisher 精确 | |
+| 连续结果 + 多预测 | 线性假设 | 多元线性回归 | 报告 R²、调整 R²、系数 CI、残差诊断、VIF |
+
+### 第 6 步：多重比较校正
+
+只要做了 ≥3 组两两比较、或同一数据集做多次检验，就必须校正并报告校正后 p：
+
+- 控制族错误率(FWER)：Bonferroni（最保守）、Holm（更优）。
+- 控制错误发现率(FDR)：Benjamini-Hochberg。
+- 写清"原始 p 与校正后 p"，不要用反复换方法"凑显著"。
+
+### 第 7 步：效应量（与设计匹配，带方向与解释）
+
+| 设计 | 效应量 | 小/中/大 |
+|-|-|-|
+| 两独立组 | Cohen's d（小样本用 Hedges' g；方差悬殊用 Glass's Δ） | 0.2 / 0.5 / 0.8 |
+| 两配对组 | Cohen's d_z | 同上 |
+| 多组 ANOVA | η² 或 ω²（推荐 ω²，偏差小） | 0.01 / 0.06 / 0.14 |
+| 非参数两独立 | 秩双列相关 r | 0.1 / 0.3 / 0.5 |
+| 相关 | r / ρ / τ（本身就是效应量） | 0.1 / 0.3 / 0.5 |
+| 分类 | Cramér's V / φ / 比值比 OR | 依自由度定 V 阈值 |
+
+效应量必须写**方向**（哪组更大/更小）和**95% CI**（bootstrap，`cohens_d_ci`），不能只给一个孤立数字。
+
+### 第 8 步：置信区间
+
+- 关键估计（均值差、Cohen's d、相关系数、比例、回归系数）给 (1−α) 区间，α 与检验一致（默认 0.05）。
+- 区间含义写清："我们有 95% 的把握该区间包含真实参数"；**不要**写成"95% 的个体落在这个区间"。
+- 区间与检验结论、样本量要一致：p<0.05 时均值差的 95% CI 不应包含 0（对双侧等尾检验）。
+
+### 第 9 步：图表选择
+
+| 目的 | 用 | 注意 |
+|-|-|-|
+| 单变量分布 | 直方图 + 密度/KDE；偏态用箱线图 | 标注单位 |
+| 组间比较 | 箱线/小提琴图 + 抖动散点 | 小样本(<10/组)必须画出每个点 |
+| 均值比较（柱状图） | 仅当有误差棒时用 | 误差棒用 **95% CI**，不用 SE；叠加散点 |
+| 两连续变量关系 | 散点 + 回归线/LOESS + CI 带 | 用 alpha/jitter 防重叠 |
+| 分类频数 | 堆叠条形 / mosaic | 标注计数 |
+
+所有图：轴标签带单位、标题、图例、标注 case_id，保存 PNG（≥150 dpi）到 `/app/output`，文件名可追溯。
+
+### 第 10 步：结果解释（语言规范）
+
+- 报告模板："在 α=0.05 下，A 组与 B 组的 [指标] 均值差有/无统计学意义（Welch t(df)=…, p=…, Cohen's d=… [95% CI …, …]），效应量为小/中/大。这一差异是否具有实际/临床意义，需结合领域最小重要差值判断。"
+- **区分统计显著与实际意义**：p 小但效应量小 → "有统计学意义但效应量小，实际意义有限"；p 大但区间宽 → "不排除存在未检测到的真实差异（样本量可能不足）"。
+- 写明：假设检验是否通过、缺失/异常处理方式、多重比较校正、剩余不确定性、需要人工确认的环节。
+- 禁用表述："证明有效""无差异（=等效）"（除非做了等效性检验）。p 值写成具体数值，不写"p<0.05"时也给出效应量与区间。
+
+### 第 11 步：可复现性
+
+- 任何随机步骤前 `np.random.seed(seed)` 或 `random_state=seed`，seed 记入结果。
+- 记录 Python 与关键包版本（`record_environment`）。
+- 保存：分析脚本（.py/.ipynb）、清洗后数据（CSV）、图片（PNG）、日志；`result.json` 中引用这些文件路径。
+- 换环境能重跑出同一组数字，是"结果可核验"的最低标准。
+
+### 第 12 步：数据库字段
+
+- 查 SQLite：`PRAGMA table_info(t)`（列名/类型/主键）、`.schema`（DDL）、`SELECT COUNT(*)`。
+- 注意：TEXT 与 INTEGER 的隐式类型转换、NULL 语义、μg/mg 等单位、日期格式。
+- 记录**确切的 SQL 语句**与查询到的原始值；查询失败要如实记录错误，输出部分结果并标记 `status=partial/failed`。
+
+### 第 13 步：输出 result.json 与产物
+
+- 主结果写 `/app/output/result.json`（UTF-8），字段见 `references/output-schema.md`，必须含 `case_id` 与题面 `output_contract` 的全部字段。
+- 同时输出：清洗表 CSV、分析脚本、图片、`change_log`。
+- 每个案例返回**一份结构化结果**，含：输入标识、主结果、证据/来源定位、运行状态、不确定性。
+- 部分完成必须诚实标注 `status=partial` 并写清"哪些没做、为什么、如何补"。
+
+## 异常处理矩阵
+
+| 情况 | 处置 |
+|-|-|
+| 每组 n < 5 | 不做参数检验；只做描述统计并明确"样本量不足以推断" |
+| 组内方差为 0 | 无法算 t/ANOVA/效应量；如实说明，标记需要人工确认 |
+| 缺失比例过高(>30% 列 / >50% 行) | 不静默插补；标记并按第 2 步规则处理 |
+| 正态性/方差齐不满足 | 换非参数或稳健方法，并在 `assumptions` 记录为何换 |
+| 字段单位不明 | 不硬算；记录假设或追问 |
+| 数据库连接失败 / 查询失败 | 记录原始错误，输出 `status=failed` 的部分结果，不伪造数据 |
+| 依赖包缺失 | 尽量用 numpy 兜底；`stats_toolkit` 对不可用方法返回 `{"error": ...}`，如实记入 `warnings`，不伪造结果 |
+
+## 提交前自查清单
+
+- [ ] 已读 case.json + task.md + 数据字典；单位/类型已确认
+- [ ] 缺失/异常/重复的处理有计数 + 规则 + change_log
+- [ ] 假设检验（正态性、方差齐性、设计结构）在做检验**之前**完成
+- [ ] 方法匹配设计（独立/配对、两组/多组、连续/分类）
+- [ ] 效应量 + 方向 + 95% CI 已报告，不止 p 值
+- [ ] ≥3 组比较或多次检验已做多重比较校正
+- [ ] 图有单位、有标题、已存 PNG
+- [ ] 代码 + 种子 + 包版本 + 日志已保存
+- [ ] result.json 含 case_id + 题面契约全部字段 + status + uncertainty + change_log
+- [ ] 解释区分显著 vs 意义；限制与人工确认项已写明
+
+## 资源与快速调用
+
+> 资源路径以本 SKILL.md 所在目录为基准：安装后位于 `/skills/weekly-skill/`；
+> 若该目录下找不到 `references/`，直接用下方"最小代码骨架"（仅依赖 numpy/scipy/pandas）即可完成核心流程。
+
+- `references/stats_toolkit.py`（=`<SKILL_DIR>/references/stats_toolkit.py`）：可 `import` 的统计引擎，覆盖读取/清洗（缺失哨兵、异常值 flag-only、重复识别记账）、描述统计、正态性/方差齐性、t/Welch/配对 t/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量 ANOVA/卡方/Fisher/OR、Holm/BH-FDR 校正、自动相关、效应量、置信区间（Wilson/bootstrap）、绘图、`load_case`/`ensure_contract_fields`/`build_result`。
+- `references/run_case.py`：一键入口。读 `case.json` → 清洗 → 描述 → 假设检验 → 方法选择 → 效应量/CI → 图 → `result.json`；自动推断的列/类型会在 `decision_trace` 与 `needs_human_review` 标注。
+- `references/output-schema.md`：`result.json` 完整字段定义与示意示例。
+- `examples/`：最小调用示例（合成玩具数据 `toy_groups.csv`、`example_case.json`、示意输出 `example_result.json`、`README.md`），**均为示意，非正式案例结果**。
+
+一键调用：
+
+```bash
+python <SKILL_DIR>/references/run_case.py --case /input/case.json --input-dir /input --out /app/output
+# 或显式指定列：
+python <SKILL_DIR>/references/run_case.py --case /input/case.json --group-col species --target-col sepal_width --out /app/output
+```
+
+最小代码骨架（`references/` 不可用时的降级路径）：
+
+```python
+import json, numpy as np, pandas as pd
+from scipy import stats
+
+df = pd.read_csv("/input/data.csv")
+print(df.info()); print(df.isna().sum())                     # 先看类型与缺失
+groups = [g["y"].dropna().to_numpy() for _, g in df.groupby("group")]
+norm = [stats.shapiro(g).pvalue for g in groups if len(g) >= 3]
+lev = stats.levene(*groups).pvalue
+if len(groups) == 2:
+    res = stats.ttest_ind(*groups, equal_var=False) if min(norm) >= 0.05 else stats.mannwhitneyu(*groups)
+else:
+    res = stats.f_oneway(*groups) if (min(norm) >= 0.05 and lev >= 0.05) else stats.kruskal(*groups)
+print(res)                                                    # 再配效应量、95% CI、清洗 change_log 写 result.json
+```
+（骨架仅示意主路径；完整效应量/CI/图表/契约校验请用 `stats_toolkit.py` 或 `run_case.py`。）
