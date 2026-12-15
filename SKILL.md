@@ -5,7 +5,7 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 # 统计分析与结果解读
 
-版本：1.3.0（变更见 `CHANGELOG.md`）
+版本：1.4.0（变更见 `CHANGELOG.md`）
 
 把一份"不干净"的科研数据（实验记录、临床随访、组学结果、问卷导出、数据库查询结果）处理到"可以统计"的状态，按正确的假设与方法完成描述统计、推断统计、效应量、置信区间，并交付**能被他人复算、能读懂**的结果。
 
@@ -18,8 +18,7 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 3. 读 `/app/output/result.json`：处理 `consistency_checks`（`fail` 必须修正或说明）、`warnings`、`needs_human_review`；核对 `analysis_sample` 与 `sensitivity_analysis`（结论是否稳健）。
 4. 需要单独复核时：`python references/audit_result.py out/result.json`（一致性自审，fail 退出码 1）、
    `python references/render_report.py out/result.json`（重新渲染 `report.md`）。
-5. 交付 `/app/output/result.json` + `report.md` + `cleaned_data.csv` + 图 + `run.log`；分析异常时 `run_case.py`
-   已写出 `status=partial` 的结果（不崩溃、不伪造）；手工分析时按本文档步骤补齐同名字段。
+5. 交付 `/app/output/` 全部产物：`result.json` + `report.md` + `cleaned_data.csv` + `raw_snapshot.csv`（清洗前快照）+ `data_dictionary.md` + `environment.json` + `reproduce.py`（一键复现）+ 图 + `run.log`；`result.json` 同时带 `data_dictionary`、`cleaning_rules`（规则表）、`charts_detail`（图表选择理由）、`input.data_sha256`。分析异常时 `run_case.py` 已写出 `status=partial` 的结果（不崩溃、不伪造）；手工分析时按本文档步骤补齐同名字段。
 
 ## 何时触发
 
@@ -63,7 +62,7 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 - 读 `/input/case.json` 与 `task.md`（若任务在 `/app/work` 下则读对应路径）。它们是**事实依据**，不依据标签补造数据。可用 `stats_toolkit.load_case("/input/case.json")` 规范化读取 `case_id`、`task`、`data_files`、`output_contract`。
 - 从 `case.json` 取出 `case_id`、任务要求、数据文件路径、数据字典、以及 `output_contract`（若存在）。
-- `analysis` 字段可给单个分析（`type`: `group_comparison` | `correlation` | `regression`）；`analyses`（或 `analysis` 列表）可一次给多个子问题。未给 `analysis` 时 `run_case.py` 先从 `task/question` 文本解析分析类型与列名（写入 `needs_human_review` 提示核对），再退回列类型启发式（标 `partial`）。
+- `analysis` 字段可给单个分析（`type`: `group_comparison` | `correlation` | `regression`）；`analyses`（或 `analysis` 列表）可一次给多个子问题。未给 `analysis` 时 `run_case.py` 先从 `task/question` 文本解析分析类型与列名（写入 `needs_human_review` 提示核对），再退回列类型启发式（标 `partial`）。若任务文本要求组间比较且提到多个数值列、又未指定 target，会逐列各做一次比较（最多 6 个，写入 `subanalyses`）。
 - 若题面给了 `output_contract` 字段清单，最终 `result.json` 必须**逐字段包含**这些字段，外加下方统一 schema；写出前用 `stats_toolkit.ensure_contract_fields(result, contract)` 自检，缺字段则补或在 `status=partial` + `warnings` 说明。
 - 工作目录用 `/app/work`，最终结果与可编辑产物写到 `/app/output`。
 
@@ -186,13 +185,14 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 ### 第 13 步：输出 result.json 与产物
 
-- 主结果写 `/app/output/result.json`（UTF-8，严格 JSON：无 NaN/Infinity），字段见 `references/output-schema.md`，必须含 `case_id` 与题面 `output_contract` 的全部字段（常见字段名会由 `map_contract_aliases` 自动映射；仍缺失则置 `null` 并在 `warnings`/`needs_human_review` 说明）。
-- 同时输出：`report.md`（人类可读报告，由 `render_report_md` 渲染）、清洗表 `cleaned_data.csv`、分析脚本、PNG 图、`run.log`。
+- 主结果写 `/app/output/result.json`（UTF-8，严格 JSON：无 NaN/Infinity），字段见 `references/output-schema.md`，必须含 `case_id` 与题面 `output_contract` 的全部字段。`map_contract_aliases` 先按同义别名匹配，再按关键词（test/p_value/missing/outlier/normality/effect/confidence/chart_rationale/raw_snapshot_path 等）从已有结果取值填充，映射记录在 `contract_alias_filled` 与 `decision_trace`；确实无法映射的字段才置 `null` 并在 `warnings`/`needs_human_review` 说明。
+- 同时输出：`report.md`（人类可读报告，由 `render_report_md` 渲染）、清洗表 `cleaned_data.csv`、原始快照 `raw_snapshot.csv`、数据字典 `data_dictionary.md`、`environment.json`、可复现脚本 `reproduce.py`、PNG 图（每图在 `charts_detail` 中有图型/用途/选择理由）、`run.log`。
 - 每个案例返回**一份结构化结果**，含：输入标识、主结果、证据/来源定位、运行状态、不确定性、`analysis_sample`（n_total→n_used→n_excluded）、`sensitivity_analysis`（去重/缩尾/剔除后是否稳健）、`consistency_checks`（交付前一致性自审）。`run_case.py` 会自动写入 `evidence`（`{claim, source, location}`）；手工分析时需逐条补全，例如：
   `{"claim": "ANOVA p=2.9e-19", "source": "result.json", "location": "inference"}`、
   `{"claim": "缺失 1 格", "source": "/input/data.csv", "location": "detect_missing"}`。
 - **交付前门禁**：`consistency_checks.overall` 为 `fail` 时不得直接交付——修正 `fail` 项（或说明为何不适用）后再写结果；`warn` 项在 `warnings`/`needs_human_review` 交代。
 - 部分完成必须诚实标注 `status=partial` 并写清"哪些没做、为什么、如何补"。
+- **最终回复要自包含**：不要求读者打开文件即可读到主结论——写明 case_id、数据与清洗概况（n_total→n_used、缺失/重复/异常处理）、主检验（方法、统计量、df、p）、效应量 + 95% CI、是否拒绝原假设、敏感性是否稳健、关键限制与人工确认项，以及 `/app/output/` 产物清单（`result.json`、`report.md`、`raw_snapshot.csv`、`data_dictionary.md`、`environment.json`、`reproduce.py`、图）。
 
 ## 异常处理矩阵
 
@@ -218,8 +218,10 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 - [ ] 方法匹配设计（独立/配对、两组/多组、连续/分类）
 - [ ] 效应量 + 方向 + 95% CI 已报告，不止 p 值
 - [ ] ≥3 组比较或多次检验已做多重比较校正
-- [ ] 图有单位、有标题、已存 PNG
-- [ ] 代码 + 种子 + 包版本 + 日志已保存；`report.md` 与 `run.log` 已生成
+- [ ] 图有单位、有标题、已存 PNG；`charts_detail` 说明每张图的用途与选择理由
+- [ ] 代码 + 种子 + 包版本 + 日志已保存；`report.md`、`run.log`、`reproduce.py`、`environment.json` 已生成
+- [ ] `raw_snapshot.csv`（清洗前快照）+ `input.data_sha256` + `data_dictionary.md` + `result.json:data_dictionary` 已生成
+- [ ] `cleaning_rules` 规则表与 `change_log` 一致（每类问题：策略/动作/影响数/记录位置）
 - [ ] `analysis_sample` 账目自洽（n_used + n_excluded = n_total）
 - [ ] `sensitivity_analysis` 已检查；不稳健已在解释中说明
 - [ ] `consistency_checks` 无 fail（warn 已在 warnings/needs_human_review 说明）
@@ -231,8 +233,8 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 > 资源路径以本 SKILL.md 所在目录为基准：安装后位于 `/skills/weekly-skill/`；
 > 若该目录下找不到 `references/`，直接用下方"最小代码骨架"（仅依赖 numpy/scipy/pandas）即可完成核心流程。
 
-- `references/stats_toolkit.py`（=`<SKILL_DIR>/references/stats_toolkit.py`）：可 `import` 的统计引擎，覆盖读取/清洗（缺失哨兵含数值列候选与阈值标记、异常值 flag-only、重复识别记账）、描述统计、正态性/方差齐性、t/Welch/配对 t/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量 ANOVA/卡方/Fisher/OR、Holm/BH-FDR 校正、自动相关、**OLS 多元线性回归（`linear_regression`：系数 CI、R²、调整 R²、残差诊断、VIF、诊断图）**、效应量（含 `interpret_effect_size`、`omega_squared_ci`、`epsilon_squared`）、置信区间（Wilson/bootstrap）、结构化后验（Tukey/Dunn pairs）、绘图（组间/分布/散点/残差诊断/相关矩阵/频数）、**`audit_result` 一致性自审**、**`map_contract_aliases` 契约别名映射**、**`render_report_md` 报告渲染**、`load_case`/`ensure_contract_fields`/`build_result`/`write_result`（严格 JSON，NaN→null）。
-- `references/run_case.py`：一键入口。读 `case.json` → 清洗 → 描述 → 假设检验 → 方法选择（分组比较 / 相关 / 回归）→ 效应量/CI → 敏感性分析 → 图 → `result.json`（含 `analysis_sample`、`sensitivity_analysis`、`consistency_checks`、`evidence`、`decision_trace`、`contract_check`）+ `report.md`；支持 `analyses` 多子问题（`subanalyses`）、任务文本解析、SQLite `--table/--sql`、契约别名映射；自动推断的列/类型会在 `decision_trace` 与 `needs_human_review` 标注；分析异常被捕获并写入 `status=partial`；清洗参数 `--numeric-sentinels --drop-duplicates-keys --drop-exact-duplicates --outlier-columns --outlier-action --drop-missing-how --impute`。
+- `references/stats_toolkit.py`（=`<SKILL_DIR>/references/stats_toolkit.py`）：可 `import` 的统计引擎，覆盖读取/清洗（缺失哨兵含数值列候选与阈值标记、异常值 flag-only、重复识别记账）、描述统计、`data_dictionary` 数据字典与 `outlier_summary` 异常值汇总、正态性/方差齐性、t/Welch/配对 t/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量 ANOVA/卡方/Fisher/OR、Holm/BH-FDR 校正、自动相关、**OLS 多元线性回归（`linear_regression`：系数 CI、R²、调整 R²、残差诊断、VIF、诊断图）**、效应量（含 `interpret_effect_size`、`omega_squared_ci`、`epsilon_squared`）、置信区间（Wilson/bootstrap）、结构化后验（Tukey/Dunn pairs）、绘图（组间/分布/散点/残差诊断/相关矩阵/频数；自动 CJK 字体回退）、**`audit_result` 一致性自审**、**`map_contract_aliases` 契约别名+关键词映射**、**`render_report_md` 报告渲染**、`load_case`/`ensure_contract_fields`/`build_result`/`write_result`（严格 JSON，NaN→null）。
+- `references/run_case.py`：一键入口。读 `case.json` → 清洗 → 描述 → 假设检验 → 方法选择（分组比较 / 相关 / 回归）→ 效应量/CI → 敏感性分析 → 图 → `result.json`（含 `analysis_sample`、`sensitivity_analysis`、`consistency_checks`、`evidence`、`decision_trace`、`contract_check`、`data_dictionary`、`cleaning_rules`、`charts_detail`、`contract_alias_filled`）+ `report.md` + `raw_snapshot.csv` + `data_dictionary.md` + `environment.json` + `reproduce.py` + `cleaned_data.csv` + `run.log`；支持 `analyses` 多子问题（`subanalyses`）、任务文本解析（含多数值列逐列组间比较）、SQLite `--table/--sql`、契约别名与关键词映射；自动推断的列/类型会在 `decision_trace` 与 `needs_human_review` 标注；分析异常被捕获并写入 `status=partial`；清洗参数 `--numeric-sentinels --drop-duplicates-keys --drop-exact-duplicates --outlier-columns --outlier-action --drop-missing-how --impute`。
 - `references/audit_result.py`：对已有 `result.json` 做一致性自审（`--write` 回写、`--json` 输出；`fail` 退出码 1）。
 - `references/render_report.py`：由 `result.json` 生成 `report.md`。
 - `references/output-schema.md`：`result.json` 完整字段定义与示意示例。
