@@ -6,7 +6,11 @@
     "case_found": true,
     "data_file": "examples/toy_regression.csv",
     "source": "table",
-    "path": "examples/toy_regression.csv"
+    "path": "examples/toy_regression.csv",
+    "data_sha256": "114467e6476bc03bd4f7acecaf04a26c5f4ec7adf6f6c42139c7fbe959846ffb",
+    "data_bytes": 496,
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "raw_rows": 30
   },
   "data_quality": {
     "missing": {
@@ -30,12 +34,70 @@
       "exact_duplicate_rows_extra": 0,
       "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
     },
+    "outliers": {
+      "x1": {
+        "method": "IQR (1.5×IQR)",
+        "n": 0,
+        "pct": 0.0,
+        "lower": -3.7474999999999996,
+        "upper": 14.432500000000001
+      },
+      "x2": {
+        "method": "IQR (1.5×IQR)",
+        "n": 0,
+        "pct": 0.0,
+        "lower": -2.05875,
+        "upper": 7.37125
+      },
+      "y": {
+        "method": "IQR (1.5×IQR)",
+        "n": 0,
+        "pct": 0.0,
+        "lower": -6.483749999999999,
+        "upper": 25.44625
+      }
+    },
     "change_log": [
       {
         "step": "summary",
         "n_before": 30,
         "n_after": 30,
         "n_removed_total": 0
+      }
+    ],
+    "cleaning_rules": [
+      {
+        "issue": "missing",
+        "n_affected": 0,
+        "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+        "action": "record_only",
+        "recorded_in": [
+          "data_quality.missing",
+          "change_log",
+          "analysis_sample"
+        ]
+      },
+      {
+        "issue": "outlier",
+        "n_affected": 0,
+        "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+        "action": "flag_only_report",
+        "recorded_in": [
+          "data_quality.outliers",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      },
+      {
+        "issue": "duplicate",
+        "n_affected": 0,
+        "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+        "action": "report_only",
+        "recorded_in": [
+          "data_quality.duplicates",
+          "change_log",
+          "sensitivity_analysis"
+        ]
       }
     ]
   },
@@ -216,7 +278,8 @@
   "charts": [
     "regression_diagnostics.png",
     "regression_scatter.png",
-    "correlation_matrix.png"
+    "correlation_matrix.png",
+    "distribution_y.png"
   ],
   "reproducibility": {
     "python": "3.12.14",
@@ -230,16 +293,31 @@
       "seaborn": "0.13.2"
     },
     "missing_packages": [],
-    "script_path": "references/run_case.py",
+    "script_path": "out/reproduce.py",
+    "skill_script": "references/run_case.py",
+    "skill_dir": "references",
     "cleaned_data_path": "out/cleaned_data.csv",
     "log_path": "out/run.log",
-    "report_path": "out/report.md"
+    "report_path": "out/report.md",
+    "environment_json": "out/environment.json",
+    "data_dictionary_path": "out/data_dictionary.md",
+    "raw_snapshot": "out/raw_snapshot.csv"
   },
   "evidence": [
     {
       "claim": "读取数据 30 行 × 3 列；列：x1, x2, y",
       "source": "submission/examples\\toy_regression.csv",
       "location": "全表"
+    },
+    {
+      "claim": "清洗前原始快照 raw_snapshot.csv（30 行）；源文件 sha256=114467e6476bc03bd4f7acecaf04a26c5f4ec7adf6f6c42139c7fbe959846ffb",
+      "source": "selfcheck-output/regression-run\\raw_snapshot.csv",
+      "location": "raw_snapshot.csv / input.data_sha256"
+    },
+    {
+      "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 0 个",
+      "source": "submission/examples\\toy_regression.csv",
+      "location": "data_quality.outliers / outlier_summary"
     },
     {
       "claim": "缺失单元格 0 个；含缺失行 0 行",
@@ -304,6 +382,11 @@
     {
       "claim": "预测变量/结果相关矩阵",
       "source": "selfcheck-output/regression-run\\correlation_matrix.png",
+      "location": "charts"
+    },
+    {
+      "claim": "分布图 y（直方图+KDE）",
+      "source": "selfcheck-output/regression-run\\distribution_y.png",
       "location": "charts"
     }
   ],
@@ -391,6 +474,111 @@
     "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。",
     "coefficient_signs_consistent": true
   },
+  "data_dictionary": {
+    "x1": {
+      "dtype": "float64",
+      "n_non_null": 30,
+      "n_missing": 0,
+      "n_unique": 30,
+      "role": "numeric",
+      "min": 1.39,
+      "max": 9.75,
+      "sample_values": [
+        "6.27",
+        "9.15",
+        "5.11"
+      ]
+    },
+    "x2": {
+      "dtype": "float64",
+      "n_non_null": 30,
+      "n_missing": 0,
+      "n_unique": 30,
+      "role": "numeric",
+      "min": 0.13,
+      "max": 4.99,
+      "sample_values": [
+        "4.63",
+        "2.94",
+        "3.96"
+      ]
+    },
+    "y": {
+      "dtype": "float64",
+      "n_non_null": 30,
+      "n_missing": 0,
+      "n_unique": 30,
+      "role": "numeric",
+      "min": -2.05,
+      "max": 22.62,
+      "sample_values": [
+        "8.09",
+        "16.94",
+        "6.68"
+      ]
+    }
+  },
+  "cleaning_rules": [
+    {
+      "issue": "missing",
+      "n_affected": 0,
+      "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+      "action": "record_only",
+      "recorded_in": [
+        "data_quality.missing",
+        "change_log",
+        "analysis_sample"
+      ]
+    },
+    {
+      "issue": "outlier",
+      "n_affected": 0,
+      "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+      "action": "flag_only_report",
+      "recorded_in": [
+        "data_quality.outliers",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    },
+    {
+      "issue": "duplicate",
+      "n_affected": 0,
+      "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+      "action": "report_only",
+      "recorded_in": [
+        "data_quality.duplicates",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    }
+  ],
+  "charts_detail": [
+    {
+      "file": "regression_diagnostics.png",
+      "chart_type": "residual vs fitted + Normal Q-Q",
+      "purpose": "回归残差诊断",
+      "why_this_chart": "残差无趋势支持线性/同方差，QQ 接近直线支持残差正态"
+    },
+    {
+      "file": "regression_scatter.png",
+      "chart_type": "scatter + linear fit",
+      "purpose": "双变量关系与方向",
+      "why_this_chart": "连续-连续关联的首选图，可发现非线性与离群对拟合的影响"
+    },
+    {
+      "file": "correlation_matrix.png",
+      "chart_type": "correlation heatmap",
+      "purpose": "展示多个数值变量两两相关",
+      "why_this_chart": "多变量时先看相关矩阵可发现强关联与共线性，再决定建模/相关分析"
+    },
+    {
+      "file": "distribution_y.png",
+      "chart_type": "histogram + KDE",
+      "purpose": "展示连续变量的分布形态、偏态/多峰",
+      "why_this_chart": "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群"
+    }
+  ],
   "decision_trace": [
     "读取数据：submission/examples\\toy_regression.csv（30 行 × 3 列）",
     "清洗步骤：summary()",
@@ -400,13 +588,14 @@
     "敏感性分析：primary: R²=0.9879, p=1.28e-26; drop_exact_duplicates: R²=0.9879, p=1.28e-26; winsorize_y_1.5iqr: R²=0.9879, p=1.28e-26; exclude_y_outliers_1.5iqr: R²=0.9879, p=1.28e-26",
     "[primary] 分析类型：regression"
   ],
-  "generated_at": "2026-12-15T09:26:23.241471+00:00",
+  "generated_at": "2026-12-15T23:36:10.773086+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
     "n_fields": 8
   },
+  "contract_alias_filled": [],
   "consistency_checks": {
     "overall": "pass",
     "n_pass": 11,
