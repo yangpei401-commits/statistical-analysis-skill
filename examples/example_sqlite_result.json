@@ -7,6 +7,9 @@
     "data_file": "out/toy.sqlite",
     "source": "sqlite",
     "table": "measurements",
+    "tables": [
+      "measurements"
+    ],
     "schema": {
       "measurements": {
         "columns": [
@@ -115,7 +118,9 @@
       "target": "biomarker_ng_ml",
       "outcome_type": "continuous",
       "pairing": "independent",
-      "n_groups": 3
+      "n_groups": 3,
+      "n_total": 37,
+      "n_used": 36
     },
     "normality": {
       "control": {
@@ -243,10 +248,35 @@
       }
     }
   },
-  "confidence_intervals": {},
-  "interpretation": "在 α=0.05 下，3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
+  "confidence_intervals": {
+    "all": {
+      "group_mean_ci": {
+        "control": {
+          "mean": 12.758333,
+          "ci_low": 12.284832,
+          "ci_high": 13.231835,
+          "alpha": 0.05
+        },
+        "high_dose": {
+          "mean": 18.776923,
+          "ci_low": 18.313968,
+          "ci_high": 19.239878,
+          "alpha": 0.05
+        },
+        "low_dose": {
+          "mean": 15.709091,
+          "ci_low": 15.221435,
+          "ci_high": 16.196747,
+          "alpha": 0.05
+        }
+      }
+    },
+    "note": "组均值 95% CI；两两差异的区间估计见 inference.posthoc（Tukey CI）"
+  },
+  "interpretation": "在 α=0.05 下，变量 'biomarker_ng_ml' 在 3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
   "charts": [
-    "group_comparison.png"
+    "group_comparison.png",
+    "group_counts.png"
   ],
   "reproducibility": {
     "python": "3.12.14",
@@ -262,7 +292,8 @@
     "missing_packages": [],
     "script_path": "references/run_case.py",
     "cleaned_data_path": "out/cleaned_data.csv",
-    "log_path": "out/run.log"
+    "log_path": "out/run.log",
+    "report_path": "out/report.md"
   },
   "evidence": [
     {
@@ -296,6 +327,11 @@
       "location": "descriptive"
     },
     {
+      "claim": "分析样本 n_total=37, n_used=36, n_excluded=1",
+      "source": "result.json",
+      "location": "analysis_sample"
+    },
+    {
       "claim": "各组正态性检验：Shapiro-Wilk p=0.9677 (normal); Shapiro-Wilk p=0.8709 (normal); Shapiro-Wilk p=0.5917 (normal)",
       "source": "result.json",
       "location": "assumptions.normality"
@@ -316,14 +352,19 @@
       "location": "effect_sizes.primary"
     },
     {
-      "claim": "后验两两比较（校正后 p）",
-      "source": "result.json",
-      "location": "inference.posthoc.pairs"
-    },
-    {
       "claim": "组间比较图（小提琴+抖动散点+均值 95% CI）",
       "source": "selfcheck-output/sqlite-example-run\\group_comparison.png",
       "location": "charts"
+    },
+    {
+      "claim": "分组频数图",
+      "source": "selfcheck-output/sqlite-example-run\\group_counts.png",
+      "location": "charts"
+    },
+    {
+      "claim": "后验两两比较（校正后 p）",
+      "source": "result.json",
+      "location": "inference.posthoc.pairs"
     }
   ],
   "uncertainty": [],
@@ -337,18 +378,181 @@
       "n_removed_total": 0
     }
   ],
+  "analysis_sample": {
+    "n_total": 37,
+    "n_used": 36,
+    "n_excluded": 1,
+    "reasons": {
+      "missing_group": 0,
+      "missing_target": 1,
+      "nonnumeric_target": 0,
+      "note": "同一行可能同时命中多种原因；n_excluded 为去重后实际排除行数"
+    },
+    "by_group": {
+      "control": 12,
+      "high_dose": 13,
+      "low_dose": 11
+    }
+  },
+  "sensitivity_analysis": {
+    "variants": [
+      {
+        "name": "primary",
+        "definition": "主分析口径（默认清洗策略）",
+        "n_used": 36,
+        "statistic": 202.677932,
+        "p_value": 2.92e-19,
+        "effect_name": "omega_squared",
+        "effect_value": 0.918062,
+        "significant": true
+      },
+      {
+        "n_used": 34,
+        "statistic": 177.530842,
+        "p_value": 1.05e-17,
+        "effect_name": "omega_squared",
+        "effect_value": 0.912159,
+        "significant": true,
+        "name": "drop_exact_duplicates",
+        "definition": "删除完全重复行后重算"
+      },
+      {
+        "n_used": 36,
+        "statistic": 202.677932,
+        "p_value": 2.92e-19,
+        "effect_name": "omega_squared",
+        "effect_value": 0.918062,
+        "significant": true,
+        "name": "winsorize_target_1.5iqr",
+        "definition": "按组对极端值做 1.5×IQR 缩尾后重算"
+      },
+      {
+        "n_used": 36,
+        "statistic": 202.677932,
+        "p_value": 2.92e-19,
+        "effect_name": "omega_squared",
+        "effect_value": 0.918062,
+        "significant": true,
+        "name": "exclude_outliers_1.5iqr",
+        "definition": "按组剔除 1.5×IQR 外的极端值后重算"
+      }
+    ],
+    "robust": true,
+    "effect_range": [
+      0.912159,
+      0.918062
+    ],
+    "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。"
+  },
   "decision_trace": [
     "读取数据：selfcheck-output\\toy.sqlite（37 行 × 4 列）",
     "SQLite 表 'measurements' 列结构见 input.schema",
     "清洗步骤：summary()",
-    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True"
+    "检测到单位列 'unit'，取值：ng/mL",
+    "分析样本：n_total=37 → n_used=36（排除 1）；各组 n={'control': 12, 'high_dose': 13, 'low_dose': 11}",
+    "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True",
+    "方法选择：one-way ANOVA（正态=True, 方差齐=True, k=3）",
+    "敏感性分析：primary: n=36, p=2.92e-19; drop_exact_duplicates: n=34, p=1.05e-17; winsorize_target_1.5iqr: n=36, p=2.92e-19; exclude_outliers_1.5iqr: n=36, p=2.92e-19",
+    "[primary] 分析类型：group_comparison"
   ],
-  "generated_at": "2026-12-14T11:37:52.959735+00:00",
+  "generated_at": "2026-12-15T09:26:28.408541+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
     "n_fields": 7
+  },
+  "consistency_checks": {
+    "overall": "pass",
+    "n_pass": 13,
+    "n_warn": 0,
+    "n_fail": 0,
+    "checks": [
+      {
+        "id": "case_id_present",
+        "description": "结果包含 case_id",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "json_finite",
+        "description": "JSON 中无 NaN/Infinity",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_reported",
+        "description": "报告了所选检验方法",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "effect_size_reported",
+        "description": "报告主效应量（含方向/解释）",
+        "status": "pass",
+        "detail": "omega_squared=0.918062"
+      },
+      {
+        "id": "confidence_interval_reported",
+        "description": "报告关键估计的置信区间",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "p_ci_consistency",
+        "description": "p<α 与 (1-α) CI 不含 0 一致",
+        "status": "na",
+        "detail": "该检验/效应量无与 0 可比的区间"
+      },
+      {
+        "id": "multiple_comparison_correction",
+        "description": "多组比较做了多重比较校正",
+        "status": "pass",
+        "detail": "k=3, posthoc=Tukey HSD"
+      },
+      {
+        "id": "assumptions_checked",
+        "description": "参数检验前报告正态性/方差齐性检验",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_design_match",
+        "description": "检验方法与组数匹配",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sample_accounting",
+        "description": "样本量核算：n_used + n_excluded = n_total",
+        "status": "pass",
+        "detail": "n_total=37, n_used=36, n_excluded=1"
+      },
+      {
+        "id": "cleaning_logged",
+        "description": "缺失/重复/异常检测与清洗留有记录",
+        "status": "pass",
+        "detail": "change_log_entries=1"
+      },
+      {
+        "id": "change_log_accounting",
+        "description": "change_log 汇总账目（n_before - n_after = n_removed_total）",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sensitivity_checked",
+        "description": "对去重/异常值处理做了敏感性分析",
+        "status": "pass",
+        "detail": "robust=True"
+      },
+      {
+        "id": "contract_fields",
+        "description": "output_contract 字段齐全",
+        "status": "pass",
+        "detail": "[]"
+      }
+    ]
   },
   "_note": "示意输出：由 references/run_case.py 在示例 SQLite (由 examples/make_sqlite_example.py 生成) 上生成，非正式案例结果"
 }
