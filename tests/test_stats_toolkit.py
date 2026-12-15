@@ -222,6 +222,51 @@ class TestStatsToolkit(unittest.TestCase):
         self.assertIn("敏感性分析", md)
         self.assertIn("## 9. 证据定位", md)
 
+    def test_data_dictionary_and_outlier_summary(self):
+        rng = np.random.default_rng(21)
+        df = pd.DataFrame({"g": ["a", "b"] * 20 + ["a"], "x": list(rng.normal(size=40)) + [50.0],
+                           "note": ["ok"] * 41})
+        dd = st.data_dictionary(df, units={"x": "ng/mL"})
+        self.assertEqual(dd["x"]["role"], "numeric")
+        self.assertEqual(dd["x"]["unit"], "ng/mL")
+        self.assertEqual(dd["g"]["role"], "categorical")
+        self.assertIn("top_values", dd["g"])
+        self.assertEqual(dd["x"]["n_missing"], 0)
+        o = st.outlier_summary(df)
+        self.assertIn("x", o)
+        self.assertGreaterEqual(o["x"]["n"], 1)
+        self.assertNotIn("g", o)
+
+    def test_map_contract_aliases_fuzzy(self):
+        res = {"case_id": "c", "status": "complete",
+               "inference": {"test": "Welch t", "statistic": 3.2, "p_value": 0.01, "alpha": 0.05},
+               "assumptions": {"normality": {"a": {"p_value": 0.5}}, "variance_homogeneity": {"levene": {}}},
+               "descriptive": {"x": {"n": 10}}, "data_quality": {"missing": {"n_missing_cells": 1},
+                                                                "duplicates": {"exact_duplicates": 0},
+                                                                "outliers": {}},
+               "change_log": [{"step": "summary"}], "charts": ["a.png"],
+               "charts_detail": [{"file": "a.png"}], "input": {"raw_snapshot": "out/raw_snapshot.csv"},
+               "reproducibility": {"cleaned_data_path": "out/cleaned_data.csv"},
+               "data_dictionary": {"x": {"dtype": "float64"}},
+               "effect_sizes": {"primary": {"name": "cohens_d", "value": 0.6}},
+               "confidence_intervals": {"primary": {"low": 0.1, "high": 0.9}},
+               "interpretation": "差异显著", "analysis_sample": {"n_total": 20, "n_used": 18, "n_excluded": 2}}
+        mapped = st.map_contract_aliases(res, [
+            "statistical_test_used", "p_value", "descriptive_statistics", "missing_summary",
+            "chart_rationale", "raw_snapshot_path", "cleaned_data_path", "data_dictionary",
+            "practical_interpretation", "sample_size", "zzz_unmappable_metric"])
+        self.assertEqual(mapped["statistical_test_used"], "Welch t")
+        self.assertEqual(mapped["p_value"], 0.01)
+        self.assertEqual(mapped["descriptive_statistics"], {"x": {"n": 10}})
+        self.assertEqual(mapped["missing_summary"], {"n_missing_cells": 1})
+        self.assertEqual(mapped["chart_rationale"], [{"file": "a.png"}])
+        self.assertEqual(mapped["raw_snapshot_path"], "out/raw_snapshot.csv")
+        self.assertEqual(mapped["cleaned_data_path"], "out/cleaned_data.csv")
+        self.assertIn("x", mapped["data_dictionary"])
+        self.assertEqual(mapped["practical_interpretation"], "差异显著")
+        self.assertEqual(mapped["sample_size"], 18)
+        self.assertNotIn("zzz_unmappable_metric", mapped)
+
     def test_plot_functions(self):
         rng = np.random.default_rng(9)
         df = pd.DataFrame({"a": rng.normal(size=40), "b": rng.normal(size=40), "g": ["x"] * 20 + ["y"] * 20})
