@@ -1132,11 +1132,38 @@ def posthoc_dunn(groups, labels) -> Dict:
 # 11. 图表
 # ---------------------------------------------------------------------------
 
+_CJK_FONT = None
+
+
+def _configure_matplotlib():
+    """统一设置 Agg 与中文字体回退（有 CJK 字体则用，否则退回 DejaVu Sans 并禁用 unicode minus）。"""
+    global _CJK_FONT
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib import font_manager
+        if _CJK_FONT is None:
+            candidates = ["Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans SC", "Source Han Sans SC",
+                          "WenQuanYi Zen Hei", "WenQuanYi Micro Hei", "SimHei", "Microsoft YaHei",
+                          "PingFang SC", "Arial Unicode MS"]
+            try:
+                avail = {f.name for f in font_manager.fontManager.ttflist}
+            except Exception:
+                avail = set()
+            _CJK_FONT = next((c for c in candidates if c in avail), "DejaVu Sans")
+        matplotlib.rcParams["font.family"] = "sans-serif"
+        matplotlib.rcParams["font.sans-serif"] = [_CJK_FONT, "DejaVu Sans", "Arial"]
+        matplotlib.rcParams["axes.unicode_minus"] = False
+    except Exception:
+        pass
+
+
 def save_group_comparison(groups, labels, xlabel, ylabel, out_path, title=None) -> str:
     """小提琴 + 抖动散点 + 均值 95% CI 误差棒；保存 PNG（150 dpi）。"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     fig, ax = plt.subplots(figsize=(max(4, 0.6 * len(groups) + 2), 4.5), dpi=150)
     data = [np.asarray(g, dtype=float) for g in groups]
     parts = ax.violinplot(data, showmeans=False, showmedians=True)
@@ -1162,6 +1189,7 @@ def save_distribution(series, xlabel, out_path, title=None, bins="auto") -> str:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     x = pd.to_numeric(series, errors="coerce").dropna().to_numpy(dtype=float)
     fig, ax = plt.subplots(figsize=(5, 3.6), dpi=150)
     ax.hist(x, bins=bins, density=True, alpha=0.5, color="#4C72B0")
@@ -1183,6 +1211,7 @@ def save_scatter(x, y, xlabel, ylabel, out_path, title=None) -> str:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     xv = pd.to_numeric(pd.Series(x), errors="coerce"); yv = pd.to_numeric(pd.Series(y), errors="coerce")
     m = xv.notna() & yv.notna()
     xv = xv[m].to_numpy(dtype=float); yv = yv[m].to_numpy(dtype=float)
@@ -1205,6 +1234,7 @@ def save_residual_plots(residuals, fitted, out_path, title=None) -> str:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     from scipy import stats as _stats
     r = np.asarray(residuals, dtype=float); f = np.asarray(fitted, dtype=float)
     fig, axes = plt.subplots(1, 2, figsize=(9, 4), dpi=150)
@@ -1230,6 +1260,7 @@ def save_correlation_matrix(df, cols=None, out_path="correlation_matrix.png",
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     num = df.select_dtypes(include=[np.number])
     if cols:
         cols = [c for c in cols if c in num.columns]
@@ -1260,6 +1291,7 @@ def save_group_counts(series, xlabel, out_path="group_counts.png", title=None, t
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    _configure_matplotlib()
     vc = pd.Series(series).astype("object").fillna("<missing>").value_counts().head(top)
     fig, ax = plt.subplots(figsize=(max(4, 0.55 * len(vc) + 1.5), 3.8), dpi=150)
     ax.bar(range(len(vc)), vc.to_numpy(), color="#4C72B0", alpha=0.85)
@@ -1517,15 +1549,189 @@ def map_contract_aliases(result: Dict, missing_fields: Sequence[str]) -> Dict[st
         "status": result.get("status"), "case_id": result.get("case_id"),
     }
     out: Dict[str, Any] = {}
+    inp = result.get("input") or {}
+
+    def _fuzzy(key: str, toks: set):
+        # 单字/词按 token 精确匹配（避免 "descriptive" 命中 "script" 之类的子串误配）；
+        # 含下划线的组合词按子串匹配（如 "p_value"、"cleaned_data"）。
+        def has(*words):
+            for w in words:
+                if "_" in w:
+                    if w in key:
+                        return True
+                elif w in toks:
+                    return True
+            return False
+
+        if has("case") and has("id"):
+            return result.get("case_id")
+        if has("status",):
+            return result.get("status")
+        if has("data_dictionary", "dictionary", "dictionaries", "schema", "field_list", "variable_list"):
+            return result.get("data_dictionary")
+        if has("unit", "units"):
+            return result.get("data_dictionary")
+        if has("clean", "cleaned") and has("path", "file", "dataset", "data"):
+            return (result.get("reproducibility") or {}).get("cleaned_data_path")
+        if has("raw") and has("path", "file", "snapshot"):
+            return (result.get("input") or {}).get("raw_snapshot")
+        if has("report") and has("path", "file"):
+            return (result.get("reproducibility") or {}).get("report_path")
+        if has("missing",):
+            return dq.get("missing")
+        if has("duplicate", "duplicates", "dup", "dups"):
+            return dq.get("duplicates")
+        if has("outlier", "outliers"):
+            return dq.get("outliers")
+        if has("change_log", "changelog", "cleaning", "clean_log", "preprocess", "wrangling", "wrangl"):
+            return result.get("change_log")
+        if has("quality",):
+            return {"missing": dq.get("missing"), "duplicates": dq.get("duplicates"),
+                    "outliers": dq.get("outliers"), "change_log": result.get("change_log")}
+        if has("normal", "normality", "shapiro", "dagostino"):
+            return ass.get("normality")
+        if has("homogen", "homogeneity", "levene", "bartlett", "variance", "variances"):
+            return ass.get("variance_homogeneity")
+        if has("assumption", "assumptions", "hypothesis", "precondition"):
+            return ass
+        if has("design",):
+            return ass.get("design")
+        if has("p_value", "pvalue", "p_val", "pval", "pvalues") or "p" in toks or key in ("sig", "significance"):
+            return inf.get("p_value")
+        if has("posthoc", "post_hoc", "pairwise"):
+            return inf.get("posthoc")
+        if has("coef", "coefficients", "beta", "betas", "parameter", "parameters"):
+            return inf.get("coefficients")
+        if has("r2", "r_squared", "adj_r2", "goodness"):
+            return {"r2": inf.get("r2"), "adj_r2": inf.get("adj_r2"),
+                    "f_statistic": inf.get("f_statistic"), "f_p_value": inf.get("f_p_value")}
+        if has("df", "degree", "degrees"):
+            return inf.get("df", inf.get("df_within"))
+        if ("test" in toks or "tests" in toks or "method" in toks or "technique" in toks
+                or "approach" in toks) and "statistic" not in toks:
+            return inf.get("test")
+        if "statistic" in toks or "stat" in toks or "stats" in toks or key.endswith("_statistic"):
+            return inf.get("statistic")
+        if has("confidence", "interval", "intervals") or "ci" in toks:
+            return result.get("confidence_intervals")
+        if has("effect", "effects"):
+            return result.get("effect_sizes")
+        if has("excluded", "sample_size", "sample", "samples", "n_total", "n_used") or "n" in toks:
+            return result.get("analysis_sample")
+        if has("practical", "interpretation", "interpretations", "conclusion", "conclusions",
+               "finding", "findings", "narrative", "answer", "summary_text"):
+            return result.get("interpretation")
+        if has("uncertainty", "uncertain", "limitation", "limitations", "caveat", "caveats", "risk"):
+            return result.get("uncertainty")
+        if has("warning", "warnings", "issue", "issues", "problem", "problems"):
+            return result.get("warnings")
+        if has("review", "manual", "human", "todo", "confirm", "confirmation"):
+            return result.get("needs_human_review")
+        if has("evidence", "source", "sources", "provenance", "location", "citation", "citations",
+               "reference", "references"):
+            return result.get("evidence")
+        if has("chart", "charts", "figure", "figures", "image", "images", "plot", "plots",
+               "visual", "visualization", "visualisation"):
+            if has("rationale", "detail", "details", "explain", "explanation", "why", "reason",
+                   "reasons", "select", "selection"):
+                return result.get("charts_detail")
+            return result.get("charts")
+        if has("sensitivity", "sensitive", "robust", "robustness"):
+            return result.get("sensitivity_analysis")
+        if has("audit", "consistency", "quality_check", "gate"):
+            return result.get("consistency_checks")
+        if has("reproducibility", "reproducible", "reproduce", "seed", "version", "environment",
+               "code", "script", "scripts", "log", "logs", "command", "commands"):
+            return result.get("reproducibility")
+        if has("descriptive", "description", "summary_stat", "summary_statistics", "basic_stat"):
+            return result.get("descriptive")
+        if has("subanalyses", "subanalysis", "sub_analyses", "per_question"):
+            return result.get("subanalyses")
+        if has("sql", "query", "queries", "table", "tables", "database", "db"):
+            return inp
+        if has("input", "data_file", "dataset", "path", "paths", "file", "files"):
+            return inp
+        return None
+
     for f in (missing_fields or []):
         key = _re.sub(r"[^a-z0-9]+", "_", str(f).strip().lower()).strip("_")
+        toks = {t for t in key.split("_") if t}
         if key in aliases and aliases[key] is not None:
             out[f] = aliases[key]
+            continue
+        val = _fuzzy(key, toks)
+        if val is not None:
+            out[f] = val
     return out
 
 
 # ---------------------------------------------------------------------------
-# 14. 人类可读报告（Markdown）
+# 14. 数据字典 / 异常值汇总（用于结果完整性与评审核验）
+# ---------------------------------------------------------------------------
+
+def data_dictionary(df: pd.DataFrame, columns: Optional[Sequence[str]] = None,
+                    units: Optional[Dict[str, str]] = None, sample_values: int = 3,
+                    max_categories: int = 10) -> Dict[str, Dict[str, Any]]:
+    """自动生成数据字典：列名、dtype、非空/缺失数、唯一值数、角色、范围/高频取值、单位、示例值。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    units = units or {}
+    cols = list(columns) if columns is not None else list(df.columns)
+    for c in cols:
+        if c not in df.columns:
+            continue
+        s = df[c]
+        info: Dict[str, Any] = {"dtype": str(s.dtype),
+                                "n_non_null": int(s.notna().sum()),
+                                "n_missing": int(s.isna().sum()),
+                                "n_unique": int(s.nunique(dropna=True))}
+        try:
+            if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s):
+                info["role"] = "numeric"
+                info["min"] = _num(s.min())
+                info["max"] = _num(s.max())
+                if info["n_unique"] <= max_categories:
+                    info["role"] = "categorical_numeric"
+                    info["top_values"] = [str(x) for x in s.dropna().value_counts().head(max_categories).index.tolist()]
+            else:
+                info["role"] = "categorical"
+                info["top_values"] = [str(x) for x in s.dropna().astype(str).value_counts().head(max_categories).index.tolist()]
+        except Exception:
+            info["role"] = "other"
+        if str(c) in units:
+            info["unit"] = str(units[str(c)])
+        elif str(c).lower() in units:
+            info["unit"] = str(units[str(c).lower()])
+        try:
+            info["sample_values"] = [str(x) for x in s.dropna().head(sample_values).tolist()]
+        except Exception:
+            pass
+        out[str(c)] = info
+    return out
+
+
+def outlier_summary(df: pd.DataFrame, columns: Optional[Sequence[str]] = None,
+                    method: str = "iqr", max_columns: int = 40) -> Dict[str, Dict[str, Any]]:
+    """对数值列做 IQR/MAD 异常值汇总（仅识别与计数，不修改数据）。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    num_cols = [c for c in (columns if columns is not None else list(df.columns))
+                if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
+                and not pd.api.types.is_bool_dtype(df[c])][:max_columns]
+    for c in num_cols:
+        s = pd.to_numeric(df[c], errors="coerce")
+        try:
+            d = detect_outliers(s, method)
+            n = int(d.get("n", 0) or 0)
+            n_valid = int(s.notna().sum())
+            out[str(c)] = {"method": "IQR (1.5×IQR)" if method == "iqr" else str(method),
+                           "n": n, "pct": round(100.0 * n / max(n_valid, 1), 2),
+                           "lower": d.get("lower"), "upper": d.get("upper")}
+        except Exception as e:
+            out[str(c)] = {"method": method, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 15. 人类可读报告（Markdown）
 # ---------------------------------------------------------------------------
 
 def render_report_md(result: Dict) -> str:
