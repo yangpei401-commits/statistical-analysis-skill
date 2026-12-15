@@ -1,6 +1,6 @@
 # 统计分析与结果解读：科研数据分析 Skill
 
-版本：1.2.0 · 代码仓库：https://github.com/yangpei401-commits/statistical-analysis-skill
+版本：1.3.0 · 代码仓库：https://github.com/yangpei401-commits/statistical-analysis-skill
 
 ## 好任务
 
@@ -27,13 +27,17 @@
   - 效应量：Cohen's d / Hedges' g / d_z / η² / ω²（含 bootstrap CI）/ epsilon² / 秩双列相关 / Cramér's V；`interpret_effect_size` 分级
   - 置信区间：均值、均值差（Welch）、配对差值、Cohen's d bootstrap、Fisher z、Wilson、通用 bootstrap
   - 后验：Tukey HSD（结构化 pairs：mean_diff、p_adjusted、CI、配对效应量）、Dunn（Holm 校正，无 scikit-posthocs 时用 MW+Holm 兜底）
-  - 绘图：小提琴+抖动散点+均值 95% CI、直方图+KDE、散点+回归线（PNG 150 dpi）
+  - 绘图：小提琴+抖动散点+均值 95% CI、直方图+KDE、散点+回归线、回归诊断（残差 vs 拟合 + QQ）、相关矩阵热图、分组频数条形图（PNG 150 dpi）
+  - 自审/契约/报告：`audit_result`（14 项一致性自审，fail 即门禁）、`map_contract_aliases`（常见契约字段名别名映射）、`render_report_md`（result.json → Markdown 报告）
   - 组装/校验：`load_case`、`ensure_contract_fields`、`build_result`、`write_result`（严格 JSON：NaN/inf→null，numpy 标量→原生类型）
   - 依赖 numpy/scipy/pandas/statsmodels/matplotlib；缺包时错误会被记录（不伪造结果）
-- `references/run_case.py` —— 一键入口：读 `case.json` → 清洗（默认轻干预，清洗动作由 `--numeric-sentinels/--drop-duplicates-keys/--drop-exact-duplicates/--outlier-columns/--outlier-action/--drop-missing-how/--impute` 显式触发）→ 描述 → 假设检验 → 方法选择（分组比较 / 相关 / 回归）→ 效应量/CI → 图 → `result.json`；自动填入 `evidence`（claim/source/location）、`decision_trace`、`contract_check`；分析异常被捕获并写入 `status=partial`；`output_contract` 缺失字段以 `null` 占位并注明。
+- `references/run_case.py` —— 一键入口：读 `case.json` → 清洗（默认轻干预，清洗动作由 `--numeric-sentinels/--drop-duplicates-keys/--drop-exact-duplicates/--outlier-columns/--outlier-action/--drop-missing-how/--impute` 显式触发）→ 描述 → 假设检验 → 方法选择（分组比较 / 相关 / 回归）→ 效应量/CI → 敏感性分析 → 图 → `result.json` + `report.md`；自动填入 `analysis_sample`、`sensitivity_analysis`、`evidence`、`decision_trace`、`contract_check`、`consistency_checks`；支持 `analyses` 多子问题（`subanalyses`）、任务文本解析、SQLite `--table/--sql`；分析异常被捕获并写入 `status=partial`；`output_contract` 缺失字段先别名映射、仍缺则 `null` 占位并注明。
+- `references/audit_result.py` / `references/render_report.py` —— 对已有 `result.json` 单独做一致性自审（fail 退出码 1）与重新渲染 `report.md`。
 - `references/output-schema.md` —— `result.json` 完整字段定义与示意。
 - `examples/` —— 最小调用示例：分组比较（`toy_groups.csv`、`example_case.json`、`example_result.json`）、回归（`toy_regression.csv`、`regression_case.json`、`example_regression_result.json`）、SQLite（`make_sqlite_example.py`、`sqlite_case.json`、`example_sqlite_result.json`）；全部标明"示意，非正式案例结果"。
-- `tests/test_stats_toolkit.py` —— 自包含单元测试（仅合成数据）。
+- `docs/` —— `statistical-methods.md`（方法与假设口径）、`pitfalls.md`（18 条常见统计误用速查）、`data-dictionary-template.md`、`report-template.md`、`walkthrough.md`。
+- `benchmark/compare_baseline.py` + `example_comparison.md` —— 同一合成数据上"常见误用基线 vs Skill 流程"对照演示（示意，非官方评分）。
+- `tests/test_stats_toolkit.py` + `tests/test_run_case_edges.py` —— 自包含单元测试与边界场景测试（仅合成数据，共 23 项）。
 - `README.md` / `CHANGELOG.md` / `LICENSE`。
 
 **关键流程**（详见 SKILL.md）：
@@ -48,14 +52,15 @@
 9. 图表（分布/比较/关系，误差棒用 95% CI 而非 SE，小样本画散点）；
 10. 结果解释（区分统计显著与实际意义，写限制与人工确认项）；
 11. 可复现性（种子、包版本、脚本、日志、中间产物）；
-12. 数据库字段（`PRAGMA table_info`、类型/单位/NULL/确切 SQL）；
-13. 输出 `/app/output/result.json`（含 `case_id` + 契约全部字段 + `status` + `uncertainty` + `evidence` + `change_log`）。
+12. 数据库字段（`PRAGMA table_info`、类型/单位/NULL/确切 SQL；多表时 `table`/`sql` 显式指定）；
+13. 敏感性分析（去重/缩尾/剔除极端值后显著性、方向、效应量是否一致）与交付前一致性自审（`consistency_checks`）；
+14. 输出 `/app/output/result.json` + `report.md` + 清洗表 + 图 + 日志（含 `case_id` + 契约字段 + `status` + `uncertainty` + `evidence` + `analysis_sample` + `change_log`）。
 
 **适用条件**：连续或分类结果变量、两组/多组/配对/相关/OLS 回归/列联表的科研数据分析；CSV/TSV/Excel/SQLite 数据源。
 
 **不适用**：实验方案设计、样本量估算（a priori power）、论文写作本身——这些不重复计入本课题；本 Skill 也不替代领域专家的最小重要差值（MCID）判断；不覆盖贝叶斯/混合效应/生存分析等高级模型。
 
-**异常处理**：样本量不足（某组 n<5 标记 partial）、组内方差为零（效应量返回 null + note，不产生 NaN JSON）、缺失比例过高（阈值标记）、假设不成立（换非参数/稳健方法并记录）、字段单位不明、数据库连接失败、依赖包缺失等情况均有明确处置，见 SKILL.md「异常处理矩阵」。
+**异常处理**：样本量不足（某组 n<5 标记 partial）、组内方差为零（效应量返回 null + note，不产生 NaN JSON）、缺失比例过高（阈值标记）、假设不成立（换非参数/稳健方法并记录）、字段单位不明、数据库连接失败/多表未指定、依赖包缺失、一致性自审 fail、敏感性不稳健等情况均有明确处置，见 SKILL.md「异常处理矩阵」。
 
 ## 好效果
 
@@ -72,10 +77,15 @@
 | p=0.04 写成"证明有效" | 解释模板区分显著 vs 意义 |
 | 多重比较不校正 | Bonferroni/Holm/BH-FDR + 报告校正后 p |
 | 回归只报系数 | 强制 R²/调整 R² + 系数 CI + 残差诊断 + VIF |
-| 换环境报错 / 非法 JSON | 种子 + 包版本 + 脚本 + 日志落盘；严格 JSON（NaN→null） |
+| 换环境报错 / 非法 JSON | 种子 + 包版本 + 脚本 + 日志落盘；严格 JSON（NaN→null）；结果列异常/零方差/缺包均有异常保护与 partial 结果 |
 | 无证据定位 | 自动填充 `evidence`（claim/source/location） |
+| 只报主分析、不检验稳健性 | `sensitivity_analysis` 给出主分析 + 去重/缩尾/剔除极端值变体与 `robust` 判断 |
+| 缺分析样本账目 | `analysis_sample`：n_total → n_used → n_excluded + 原因 + 各组 n（自审检查 `n_used+n_excluded=n_total`） |
+| 误用没有门禁 | `consistency_checks` 14 项自动审计（p 与 CI 一致、多重校正、假设检验前置、检验与组数匹配、契约齐全…），fail 即降为 partial |
+| 交付不可读 / 不可共享 | 自动生成 `report.md`；`docs/` 方法说明 + 误用速查 + 模板 + 走查；`benchmark/` 基线对照演示 |
+| 任务未给 analysis 字段 | `run_case.py` 从 task 文本解析类型与列（写入 needs_human_review 提示核对），再退回启发式并标 partial |
 
-**自检证据**（本地核验，非正式案例答案）：在公开 UCI 数据上跑通完整流程——Iris 三组 ANOVA F=47.4, p<0.001, ω²=0.38（大效应），Tukey 后验全部显著；Wine 三组 ANOVA F=135.1, ω²=0.60；Concrete 多元回归 R²≈0.62、年龄系数 95% CI≈[0.104, 0.125]，与已知基准一致；合成脏数据（缺失/数值哨兵 -999/异常/重复）上，`detect_missing` 报数值哨兵候选与高缺失阈值标记、`detect_outliers` 对含缺失列不报错、`clean_table` 默认只标记/报告并完整写入 `change_log`；零方差输入下效应量返回 null 而不产生 NaN JSON；单元测试与回归自检全部通过（详见 `tests/` 与检查脚本输出）。
+**自检证据**（本地核验，非正式案例答案）：在公开 UCI 数据上跑通完整流程——Iris 三组 ANOVA F=47.4, p<0.001, ω²=0.38（大效应），Tukey 后验全部显著；Wine 三组 ANOVA F=135.1, ω²=0.60；Concrete 多元回归 R²≈0.62、年龄系数 95% CI≈[0.104, 0.125]，与已知基准一致；合成脏数据（缺失/数值哨兵 -999/异常/重复）上，`detect_missing` 报数值哨兵候选与高缺失阈值标记、`detect_outliers` 对含缺失列不报错、`clean_table` 默认只标记/报告并完整写入 `change_log`；零方差输入下效应量返回 null 而不产生 NaN JSON；新增审计单元检验（构造"3 组用 t 检验、无多重校正、p 与 CI 矛盾、含 NaN"的结果 → `audit_result` 判定 fail 并逐项指出）；单元测试 23/23、引擎自检 37/37、run_case 自检 12/12 全部通过（详见 `tests/` 与检查脚本输出）。
 
 **增益可验证性**：平台以相同案例、相同任务、相同工具权限对照"不加载 Skill vs 加载 Skill"的原始输出；本 Skill 的所有结论都绑定到可定位的来源（`evidence`：文件/列/SQL/代码行），可直接复核。
 
@@ -92,6 +102,9 @@ python references/run_case.py --case examples/example_case.json --out out/
 python references/run_case.py --case examples/regression_case.json --out out/
 python examples/make_sqlite_example.py --out out/toy.sqlite
 python references/run_case.py --case examples/sqlite_case.json --input-dir out --out out/
+python references/audit_result.py out/result.json        # 一致性自审（fail 退出码 1）
+python references/render_report.py out/result.json       # 重新渲染 report.md
+python benchmark/compare_baseline.py                     # 误用基线 vs Skill 流程对照演示
 ```
 
 Agent 在正式案例中加载本 Skill 后的等价流程：
