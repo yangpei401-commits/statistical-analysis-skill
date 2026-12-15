@@ -155,6 +155,90 @@ class TestStatsToolkit(unittest.TestCase):
             if os.path.exists(path):
                 os.remove(path)
 
+    def test_audit_result_flags_misuse(self):
+        bad = {"case_id": "bad", "status": "complete",
+               "inference": {"test": "Student t", "p_value": 0.01, "alpha": 0.05, "statistic": 2.5},
+               "confidence_intervals": {"primary": {"low": -1.0, "high": 0.5}},
+               "effect_sizes": {}, "assumptions": {"design": {"n_groups": 3, "type": "group_comparison"}},
+               "data_quality": {"missing": {"n_missing_cells": 0}, "duplicates": {"exact_duplicates": 0}},
+               "change_log": [], "analysis_sample": {"n_total": 30, "n_used": 30, "n_excluded": 0},
+               "contract_check": {"checked": False, "missing": []}}
+        a = st.audit_result(bad)
+        self.assertEqual(a["overall"], "fail")
+        ids = {c["id"] for c in a["checks"] if c["status"] in ("fail", "warn")}
+        for need in ("test_design_match", "multiple_comparison_correction", "assumptions_checked",
+                     "p_ci_consistency"):
+            self.assertIn(need, ids)
+        bad_nan = dict(bad); bad_nan["nan_value"] = float("nan")
+        a2 = st.audit_result(bad_nan)
+        self.assertTrue(any(c["id"] == "json_finite" and c["status"] == "fail" for c in a2["checks"]))
+
+    def test_map_contract_aliases(self):
+        res = {"inference": {"test": "Welch t", "p_value": 0.01, "statistic": 3.1, "alpha": 0.05},
+               "effect_sizes": {"primary": {"name": "cohens_d", "value": 0.8}},
+               "confidence_intervals": {"primary": {"low": 0.1, "high": 0.7, "alpha": 0.05}},
+               "analysis_sample": {"n_total": 40, "n_used": 38, "n_excluded": 2},
+               "descriptive": {"y": {"n": 38}}, "assumptions": {"normality": {}},
+               "change_log": [{"step": "summary"}], "status": "complete", "case_id": "x"}
+        mapped = st.map_contract_aliases(res, ["test_used", "p_value", "effect_size", "n_used",
+                                               "confidence_interval", "cleaning_log", "not_a_field"])
+        self.assertEqual(mapped["test_used"], "Welch t")
+        self.assertEqual(mapped["p_value"], 0.01)
+        self.assertEqual(mapped["effect_size"], 0.8)
+        self.assertEqual(mapped["n_used"], 38)
+        self.assertEqual(mapped["confidence_interval"]["low"], 0.1)
+        self.assertIn("cleaning_log", mapped)
+        self.assertNotIn("not_a_field", mapped)
+
+    def test_render_report_md(self):
+        res = {"case_id": "demo", "status": "complete", "interpretation": "组间差异有统计学意义",
+               "descriptive": {"y": {"n": 10, "mean": 1.5, "std": 0.2, "median": 1.5, "q1": 1.4, "q3": 1.6,
+                                      "min": 1.2, "max": 1.8, "unit": "ng/mL"}},
+               "assumptions": {"design": {"type": "group_comparison", "target": "y", "group": "g", "n_groups": 2},
+                               "normality": {"a": {"method": "Shapiro-Wilk", "p_value": 0.5, "conclusion": "normal"}},
+                               "variance_homogeneity": {"levene": {"statistic": 1.0, "p_value": 0.4, "homogeneous": True}}},
+               "inference": {"test": "Welch t", "statistic": 2.0, "df": 18, "p_value": 0.03, "alpha": 0.05,
+                             "decision": "significant"},
+               "effect_sizes": {"primary": {"name": "cohens_d", "value": 0.7, "direction": "a minus b",
+                                            "interpretation": "medium"}},
+               "confidence_intervals": {"primary": {"target": "mean diff", "alpha": 0.05, "low": 0.1, "high": 1.2,
+                                                    "meaning": "参数估计区间"}},
+               "sensitivity_analysis": {"variants": [{"name": "primary", "n_used": 10, "statistic": 2.0,
+                                                       "p_value": 0.03, "effect_value": 0.7,
+                                                       "conclusion": "significant"}],
+                                        "robust": True, "note": ""},
+               "consistency_checks": {"overall": "pass", "n_pass": 1, "n_warn": 0, "n_fail": 0,
+                                      "checks": [{"id": "c", "description": "检查", "status": "pass", "detail": ""}]},
+               "evidence": [{"claim": "p=0.03", "source": "result.json", "location": "inference"}],
+               "warnings": ["w1"], "needs_human_review": ["r1"]}
+        md = st.render_report_md(res)
+        for sec in ("# 统计分析报告：demo", "## 1. 结论摘要", "## 2. 数据质量与清洗", "## 3. 描述统计",
+                    "## 4. 假设检验", "## 5. 推断结果", "## 6. 效应量与置信区间", "## 7. 敏感性分析",
+                    "## 8. 一致性自审", "## 9. 证据定位", "## 警告", "## 需要人工确认"):
+            self.assertIn(sec, md)
+        self.assertIn("Welch t", md)
+        self.assertIn("cohens_d", md)
+        self.assertIn("参数估计区间", md)
+        self.assertIn("敏感性分析", md)
+        self.assertIn("## 9. 证据定位", md)
+
+    def test_plot_functions(self):
+        rng = np.random.default_rng(9)
+        df = pd.DataFrame({"a": rng.normal(size=40), "b": rng.normal(size=40), "g": ["x"] * 20 + ["y"] * 20})
+        files = [os.path.join(HERE, "_tmp_corr.png"), os.path.join(HERE, "_tmp_counts.png"),
+                 os.path.join(HERE, "_tmp_resid.png")]
+        try:
+            st.save_correlation_matrix(df, cols=["a", "b"], out_path=files[0])
+            st.save_group_counts(df["g"], "g", files[1])
+            st.save_residual_plots(rng.normal(size=40), rng.normal(size=40), files[2])
+            for f in files:
+                self.assertTrue(os.path.exists(f))
+                self.assertGreater(os.path.getsize(f), 1000)
+        finally:
+            for f in files:
+                if os.path.exists(f):
+                    os.remove(f)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
