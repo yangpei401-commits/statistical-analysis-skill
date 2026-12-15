@@ -12,15 +12,18 @@
 {
   "case_id": "字符串，来自 /input/case.json",
   "status": "complete | partial | failed",
-  "input": { "任务与数据来源摘要（含 SQLite 表结构 schema，如有）" },
-  "data_quality": { "缺失/异常/重复处理摘要 + change_log" },
+  "input": { "任务与数据来源摘要：data_file/data_sha256/data_bytes/raw_snapshot/raw_rows；SQLite 另含 table/tables/schema/sql|query" },
+  "data_quality": { "missing/duplicates/outliers/change_log/cleaning_rules" },
   "descriptive": { "每个数值变量的描述统计" },
+  "data_dictionary": { "每列 dtype/n_non_null/n_missing/n_unique/role/unit/范围或高频值/示例值" },
+  "cleaning_rules": [ {"issue": "missing|outlier|duplicate", "policy": "...", "action": "...", "n_affected": 0, "recorded_in": [...]} ],
   "assumptions": { "正态性、方差齐性、设计结构结论" },
   "inference": { "选用的检验、统计量、df、p 值；多组含 posthoc；回归含系数表与诊断" },
   "effect_sizes": { "primary: {name, value, direction, ci_low, ci_high, interpretation}; all: {...}" },
   "confidence_intervals": { "primary: {target, alpha, low, high, meaning}; all: {...}；回归含 coefficients" },
   "interpretation": "一段结论文本（区分统计显著与实际意义）",
   "charts": [ "图片文件名列表" ],
+  "charts_detail": [ {"file": "group_comparison.png", "chart_type": "...", "purpose": "...", "why_this_chart": "..."} ],
   "analysis_sample": { "n_total, n_used, n_excluded, reasons, by_group" },
   "sensitivity_analysis": { "variants: [...], robust: true|false|null, effect_range: [min,max], note" },
   "subanalyses": [ "多子问题（analyses 列表）时每个分析的 id/type/inference/effect_sizes/sensitivity_analysis 等" ],
@@ -32,12 +35,27 @@
   "change_log": [ "清洗步骤明细" ],
   "decision_trace": [ "分析路径的决策记录（run_case.py 生成）" ],
   "contract_check": { "checked": true, "present": true, "missing": [] },
+  "contract_alias_filled": [ "经别名/关键词映射填充的契约字段名" ],
   "consistency_checks": { "overall": "pass|warn|fail", "n_pass": 0, "n_warn": 0, "n_fail": 0, "checks": [...] },
   "generated_at": "ISO-8601 时间戳"
 }
 ```
 
-> `subanalyses` 仅在 `case.json` 给出 `analyses`（或 `analysis` 列表）时出现；顶层结构化字段取第一个分析。
+> `subanalyses` 在 `case.json` 给出 `analyses`（或 `analysis` 列表）时出现；任务文本要求组间比较并提到多个数值列（未指定 target）时也会生成（`id=target_<列>`）。顶层结构化字段取第一个分析。
+
+## 输出目录（/app/output）
+
+| 文件 | 说明 |
+|-|-|
+| `result.json` | 本契约定义的结构化结果 |
+| `report.md` | 人类可读报告（由 `render_report_md` 渲染） |
+| `cleaned_data.csv` | 清洗后数据 |
+| `raw_snapshot.csv` | 清洗前原始快照（读取后立即写出，用于核对分析口径） |
+| `data_dictionary.md` | 数据字典表（列/dtype/非空/缺失/唯一值/角色/单位/范围或高频值/示例值） |
+| `environment.json` | Python/包版本、seed、α、入口与数据路径 |
+| `reproduce.py` | 一键复现脚本（以相同参数调用 `run_case.py`） |
+| `*.png` | 图（`charts_detail` 给出图型/用途/选择理由） |
+| `run.log` | `decision_trace` 文本日志 |
 
 ## 字段语义
 
@@ -60,14 +78,18 @@
   - `all`：各检验的具体区间（`diff/ci_low/ci_high`、`group_mean_ci`、`median_bootstrap`、相关 `ci_low/ci_high` 等）
   - 回归：`{coefficients: [{term, ci_low, ci_high}], alpha, meaning}`
 - `interpretation`：一段结论（区分统计显著与实际意义、指出限制与人工确认项）。
-- `reproducibility`：`{seed, python, packages, missing_packages, script_path, cleaned_data_path, log_path}`。
+- `data_quality.outliers`：`{col: {method, n, pct, lower, upper}}`（IQR 仅标记，不修改数据）。
+- `data_quality.cleaning_rules` / 顶层 `cleaning_rules`：每类问题（missing/outlier/duplicate）的默认策略、实际动作（如 `flag_only_report`/`report_only`/`drop`/`explicit_action`）、影响数量与记录位置。
+- `data_dictionary`：`{col: {dtype, n_non_null, n_missing, n_unique, role, unit?, min?, max?, top_values?, sample_values}}`；`role` 为 `numeric | categorical_numeric | categorical | other`。
+- `charts_detail`：与 `charts` 一一对应，`{file, chart_type, purpose, why_this_chart}`。
+- `reproducibility`：`{seed, python, packages, missing_packages, script_path（输出目录内 reproduce.py）, skill_script（run_case.py 路径）, skill_dir, cleaned_data_path, log_path, report_path, environment_json, data_dictionary_path, raw_snapshot}`。
 - `analysis_sample`：`{n_total, n_used, n_excluded, reasons: {missing_group, missing_target, nonnumeric_target, ...}, by_group}`；满足 `n_used + n_excluded = n_total`。
 - `sensitivity_analysis`：`{variants: [{name, definition, n_used, statistic, p_value, effect_name, effect_value, significant}], robust, effect_range, note}`；分组比较变体为 `primary`/`drop_exact_duplicates`/`winsorize_target_1.5iqr`/`exclude_outliers_1.5iqr`；相关含 `alternate_method_*`；回归另含 `coefficient_signs_consistent`。
 - `consistency_checks`：`audit_result()` 自审结果；检查项 id 见 `docs/statistical-methods.md` §8。`n_fail > 0` 时 `status` 降为 `partial` 并写入 `warnings`/`needs_human_review`。
-- `input`：CSV/Excel 为 `source="table"` + `path`；SQLite 为 `source="sqlite"` + `table` + `tables`（全部表）+ `schema`（列/类型/主键/DDL/行数）；SQL 查询时 `query` 存在且 `table=null`。
+- `input`：CSV/Excel 为 `source="table"` + `path` + `data_sha256` + `data_bytes` + `raw_snapshot` + `raw_rows`；SQLite 为 `source="sqlite"` + `table` + `tables`（全部表）+ `schema`（列/类型/主键/DDL/行数）+ `sql`（表读取时 `SELECT * FROM "<table>"`）；自定义 SQL 查询时 `query` 存在且 `table=null`。
 - `evidence[i]`：`{claim, source, location}`（`run_case.py` 自动填充；例如"组间差异 p=…"→ `source=result.json, location=inference`；数据缺失 → `source=数据文件, location=detect_missing`）。
-- `decision_trace`：`run_case.py` 的决策记录（数据读取、清洗步骤、分析样本、假设检验结论、所选方法、敏感性分析）；自动推断的列/类型同时进入 `needs_human_review`。
-- `contract_check`：`ensure_contract_fields()` 对题面 `output_contract` 的自检结果；缺失字段先尝试 `map_contract_aliases`（如 `test_used`/`p_value`/`effect_size`/`n_used`/`cleaning_log` 等常见别名），仍缺失则置 `null` 并写入 `warnings`。
+- `decision_trace`：`run_case.py` 的决策记录（数据读取、清洗步骤、分析样本、假设检验结论、所选方法、敏感性分析、契约映射）；自动推断的列/类型同时进入 `needs_human_review`。
+- `contract_check`：`ensure_contract_fields()` 对题面 `output_contract` 的自检结果；缺失字段先尝试 `map_contract_aliases`（常见别名如 `test_used`/`p_value`/`effect_size`/`n_used`/`cleaning_log`，以及 token 级关键词如 `statistical_test_used`/`descriptive_statistics`/`missing_summary`/`chart_rationale`/`raw_snapshot_path`/`cleaned_data_path`/`practical_interpretation`），仍缺失则置 `null` 并写入 `warnings`；映射成功的字段记录在 `contract_alias_filled`。
 
 ## 示意输出（完整文件见 examples/）
 
