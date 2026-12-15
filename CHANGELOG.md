@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 (2026-12-15)
+
+- 新增 `audit_result()` 交付前一致性自审（14 项：case_id、严格 JSON、检验/效应量/CI 报告、p 与 95% CI 结论一致、多重比较校正、假设检验前置、检验与组数匹配、样本量核算、清洗记录、change_log 账目、敏感性分析、契约字段）；`run_case.py` 自动写入 `consistency_checks`，fail 时降为 `partial`；新增 CLI `references/audit_result.py`。
+- 新增 `analysis_sample`：n_total → n_used → n_excluded + 排除原因 + 各组 n（分组/相关/回归均输出）。
+- 新增 `sensitivity_analysis`：主分析口径 + 去重 / 1.5×IQR 缩尾 / 剔除极端值（相关另加替代方法、回归另加系数符号一致性）变体，输出 `robust` 与 `effect_range`；不稳健时写入 warnings/needs_human_review。
+- `run_case.py` 重构为模块化单分析函数；支持 `analyses` 列表多子问题（顶层保留第一个分析，全部写入 `subanalyses`，图表加 `<id>_` 前缀）。
+- 任务文本（task/question）解析：无 `analysis` 字段时从文本识别分析类型与提及的列名（写入 needs_human_review 提示核对），再退回列类型启发式。
+- SQLite 增强：多表清单 `tables`、`--table`/`--sql` 或 case.json `table`/`sql`/`query` 指定、多表未指定时默认第一个并警告；保留 `schema`（列/类型/主键/DDL/行数）。
+- `output_contract` 别名映射 `map_contract_aliases()`：常见字段名（`test_used/statistic/p_value/effect_size/n_used/cleaning_log/normality_test/...`）自动映射到结果字段，减少 null。
+- 新增 `render_report_md()` 与 `report.md` 自动生成、CLI `references/render_report.py`；新增图表：回归诊断（残差 vs 拟合 + QQ）、相关矩阵热图、分组频数条形图；`linear_regression(plot_path=...)` 内置诊断图。
+- 分组解释文本包含变量名；`correlation` 推断补充 `test` 字段（如 "Spearman correlation"）。
+- 新增 `docs/`：方法说明、18 条常见统计误用速查、数据字典模板、报告模板、案例走查；新增 `benchmark/compare_baseline.py` + `example_comparison.md` 对照演示（合成示意，非官方评分）。
+- 新增 `tests/test_run_case_edges.py`（单组/全缺失/中文列名/多分析/契约别名/SQLite 多表与 SQL/任务文本）与引擎单元测试（审计、报告、别名、绘图）；单元测试 23 项、run_case 自检 12 项、引擎自检 37 项全部通过。
+- 控制台输出统一 UTF-8（`stdout.reconfigure`），避免 GBK 终端打印特殊字符异常；审计文案改用 ASCII 连字符。
+
 ## 1.2.0 (2026-12-14)
 
 - 新增 OLS 多元线性回归 `linear_regression()`：系数/SE/t/p/95% CI、R²、调整 R²、F 检验、残差诊断（Shapiro、Durbin-Watson、Breusch-Pagan）、VIF；分类预测变量自动 one-hot。
