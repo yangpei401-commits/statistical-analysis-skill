@@ -21,7 +21,10 @@
   "confidence_intervals": { "primary: {target, alpha, low, high, meaning}; all: {...}；回归含 coefficients" },
   "interpretation": "一段结论文本（区分统计显著与实际意义）",
   "charts": [ "图片文件名列表" ],
-  "reproducibility": { "seed、Python/包版本、脚本与日志路径" },
+  "analysis_sample": { "n_total, n_used, n_excluded, reasons, by_group" },
+  "sensitivity_analysis": { "variants: [...], robust: true|false|null, effect_range: [min,max], note" },
+  "subanalyses": [ "多子问题（analyses 列表）时每个分析的 id/type/inference/effect_sizes/sensitivity_analysis 等" ],
+  "reproducibility": { "seed、Python/包版本、脚本/清洗表/日志/报告路径" },
   "evidence": [ {"claim": "...", "source": "...", "location": "..."} ],
   "uncertainty": [ "剩余不确定性与假设" ],
   "warnings": [ "警告" ],
@@ -29,9 +32,12 @@
   "change_log": [ "清洗步骤明细" ],
   "decision_trace": [ "分析路径的决策记录（run_case.py 生成）" ],
   "contract_check": { "checked": true, "present": true, "missing": [] },
+  "consistency_checks": { "overall": "pass|warn|fail", "n_pass": 0, "n_warn": 0, "n_fail": 0, "checks": [...] },
   "generated_at": "ISO-8601 时间戳"
 }
 ```
+
+> `subanalyses` 仅在 `case.json` 给出 `analyses`（或 `analysis` 列表）时出现；顶层结构化字段取第一个分析。
 
 ## 字段语义
 
@@ -55,9 +61,13 @@
   - 回归：`{coefficients: [{term, ci_low, ci_high}], alpha, meaning}`
 - `interpretation`：一段结论（区分统计显著与实际意义、指出限制与人工确认项）。
 - `reproducibility`：`{seed, python, packages, missing_packages, script_path, cleaned_data_path, log_path}`。
+- `analysis_sample`：`{n_total, n_used, n_excluded, reasons: {missing_group, missing_target, nonnumeric_target, ...}, by_group}`；满足 `n_used + n_excluded = n_total`。
+- `sensitivity_analysis`：`{variants: [{name, definition, n_used, statistic, p_value, effect_name, effect_value, significant}], robust, effect_range, note}`；分组比较变体为 `primary`/`drop_exact_duplicates`/`winsorize_target_1.5iqr`/`exclude_outliers_1.5iqr`；相关含 `alternate_method_*`；回归另含 `coefficient_signs_consistent`。
+- `consistency_checks`：`audit_result()` 自审结果；检查项 id 见 `docs/statistical-methods.md` §8。`n_fail > 0` 时 `status` 降为 `partial` 并写入 `warnings`/`needs_human_review`。
+- `input`：CSV/Excel 为 `source="table"` + `path`；SQLite 为 `source="sqlite"` + `table` + `tables`（全部表）+ `schema`（列/类型/主键/DDL/行数）；SQL 查询时 `query` 存在且 `table=null`。
 - `evidence[i]`：`{claim, source, location}`（`run_case.py` 自动填充；例如"组间差异 p=…"→ `source=result.json, location=inference`；数据缺失 → `source=数据文件, location=detect_missing`）。
-- `decision_trace`：`run_case.py` 的决策记录（数据读取、清洗步骤、假设检验结论、所选方法）；自动推断的列/类型同时进入 `needs_human_review`。
-- `contract_check`：`ensure_contract_fields()` 对题面 `output_contract` 的自检结果；缺失字段会被置 `null` 并写入 `warnings`。
+- `decision_trace`：`run_case.py` 的决策记录（数据读取、清洗步骤、分析样本、假设检验结论、所选方法、敏感性分析）；自动推断的列/类型同时进入 `needs_human_review`。
+- `contract_check`：`ensure_contract_fields()` 对题面 `output_contract` 的自检结果；缺失字段先尝试 `map_contract_aliases`（如 `test_used`/`p_value`/`effect_size`/`n_used`/`cleaning_log` 等常见别名），仍缺失则置 `null` 并写入 `warnings`。
 
 ## 示意输出（完整文件见 examples/）
 
