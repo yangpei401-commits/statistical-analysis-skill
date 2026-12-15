@@ -147,6 +147,60 @@ class TestRunCaseEdges(unittest.TestCase):
         self.assertTrue(r2["input"]["query"].startswith("SELECT"))
         self.assertIsNone(r2["input"]["table"])
 
+    def test_output_artifacts_and_fields(self):
+        rng = np.random.default_rng(3)
+        df = pd.DataFrame({"group": ["a"] * 12 + ["b"] * 12,
+                           "y": list(rng.normal(1, 0.4, 12)) + list(rng.normal(2, 0.4, 12))})
+        case = {"case_id": "artifacts", "data_file": "d.csv",
+                "analysis": {"type": "group_comparison", "group_column": "group", "target_column": "y"}}
+        rc, r, out = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        for name in ("result.json", "report.md", "cleaned_data.csv", "raw_snapshot.csv",
+                     "data_dictionary.md", "environment.json", "reproduce.py", "run.log"):
+            self.assertTrue(os.path.exists(os.path.join(out, name)), name)
+        self.assertTrue(r["input"].get("data_sha256") and len(r["input"]["data_sha256"]) == 64)
+        self.assertIn("raw_snapshot", r["input"])
+        self.assertIn("data_dictionary", r)
+        self.assertIn("y", r["data_dictionary"])
+        self.assertTrue(r.get("cleaning_rules"))
+        files = [c["file"] for c in r.get("charts_detail", [])]
+        self.assertTrue(any("distribution_" in f for f in files))
+        self.assertTrue(any(c["why_this_chart"] for c in r["charts_detail"]))
+        self.assertTrue(r["reproducibility"]["script_path"].endswith("reproduce.py"))
+
+    def test_multi_target_text(self):
+        rng = np.random.default_rng(4)
+        n = 24
+        df = pd.DataFrame({"group": ["a"] * (n // 2) + ["b"] * (n // 2),
+                           "x1": list(rng.normal(1, 0.5, n // 2)) + list(rng.normal(2, 0.5, n // 2)),
+                           "x2": rng.normal(size=n)})
+        case = {"case_id": "multi-target", "data_file": "d.csv",
+                "task": "Compare x1 and x2 across group for differences."}
+        rc, r, _ = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        subs = r.get("subanalyses", [])
+        self.assertEqual(len(subs), 2)
+        self.assertEqual(sorted(s["id"] for s in subs), ["target_x1", "target_x2"])
+        self.assertEqual(subs[0]["assumptions"]["design"]["type"], "group_comparison")
+
+    def test_fuzzy_contract(self):
+        rng = np.random.default_rng(8)
+        df = pd.DataFrame({"group": ["a"] * 12 + ["b"] * 12,
+                           "y": list(rng.normal(1, 0.4, 12)) + list(rng.normal(2, 0.4, 12))})
+        case = {"case_id": "fuzzy", "data_file": "d.csv",
+                "analysis": {"type": "group_comparison", "group_column": "group", "target_column": "y"},
+                "output_contract": {"required": ["statistical_test_used", "descriptive_statistics",
+                                                  "missing_summary", "chart_rationale",
+                                                  "raw_snapshot_path", "practical_interpretation"]}}
+        rc, r, _ = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        self.assertTrue(r["contract_check"]["present"], r["contract_check"])
+        self.assertEqual(r["statistical_test_used"], r["inference"]["test"])
+        self.assertIn("y", r["descriptive_statistics"])
+        self.assertTrue(r["chart_rationale"])
+        self.assertEqual(r["raw_snapshot_path"], r["input"]["raw_snapshot"])
+        self.assertTrue(r["practical_interpretation"])
+
     def test_task_text_hints(self):
         rng = np.random.default_rng(7)
         n = 30
