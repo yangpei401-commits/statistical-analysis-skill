@@ -41,7 +41,12 @@
         "ddl": "CREATE TABLE measurements (id INTEGER PRIMARY KEY, group_name TEXT NOT NULL, biomarker_ng_ml REAL, unit TEXT DEFAULT 'ng/mL')",
         "rowcount": 37
       }
-    }
+    },
+    "sql": "SELECT * FROM \"measurements\"",
+    "data_sha256": "482f1e88aca66928f57df18ad728d3d076cff8127fd88d2ef1aa948e8d4badd6",
+    "data_bytes": 8192,
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "raw_rows": 37
   },
   "data_quality": {
     "missing": {
@@ -70,12 +75,63 @@
       "exact_duplicate_rows_extra": 0,
       "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
     },
+    "outliers": {
+      "id": {
+        "method": "IQR (1.5×IQR)",
+        "n": 0,
+        "pct": 0.0,
+        "lower": -17.0,
+        "upper": 55.0
+      },
+      "biomarker_ng_ml": {
+        "method": "IQR (1.5×IQR)",
+        "n": 0,
+        "pct": 0.0,
+        "lower": 5.749999999999998,
+        "upper": 25.950000000000003
+      }
+    },
     "change_log": [
       {
         "step": "summary",
         "n_before": 37,
         "n_after": 37,
         "n_removed_total": 0
+      }
+    ],
+    "cleaning_rules": [
+      {
+        "issue": "missing",
+        "n_affected": 1,
+        "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+        "action": "record_only",
+        "recorded_in": [
+          "data_quality.missing",
+          "change_log",
+          "analysis_sample"
+        ]
+      },
+      {
+        "issue": "outlier",
+        "n_affected": 0,
+        "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+        "action": "flag_only_report",
+        "recorded_in": [
+          "data_quality.outliers",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      },
+      {
+        "issue": "duplicate",
+        "n_affected": 0,
+        "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+        "action": "report_only",
+        "recorded_in": [
+          "data_quality.duplicates",
+          "change_log",
+          "sensitivity_analysis"
+        ]
       }
     ]
   },
@@ -276,7 +332,8 @@
   "interpretation": "在 α=0.05 下，变量 'biomarker_ng_ml' 在 3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
   "charts": [
     "group_comparison.png",
-    "group_counts.png"
+    "group_counts.png",
+    "distribution_biomarker_ng_ml.png"
   ],
   "reproducibility": {
     "python": "3.12.14",
@@ -290,10 +347,15 @@
       "seaborn": "0.13.2"
     },
     "missing_packages": [],
-    "script_path": "references/run_case.py",
+    "script_path": "out/reproduce.py",
+    "skill_script": "references/run_case.py",
+    "skill_dir": "references",
     "cleaned_data_path": "out/cleaned_data.csv",
     "log_path": "out/run.log",
-    "report_path": "out/report.md"
+    "report_path": "out/report.md",
+    "environment_json": "out/environment.json",
+    "data_dictionary_path": "out/data_dictionary.md",
+    "raw_snapshot": "out/raw_snapshot.csv"
   },
   "evidence": [
     {
@@ -305,6 +367,16 @@
       "claim": "SQLite 表 measurements 结构（列/类型/主键/行数）",
       "source": "selfcheck-output\\toy.sqlite",
       "location": "PRAGMA table_info + sqlite_master"
+    },
+    {
+      "claim": "清洗前原始快照 raw_snapshot.csv（37 行）；源文件 sha256=482f1e88aca66928f57df18ad728d3d076cff8127fd88d2ef1aa948e8d4badd6",
+      "source": "selfcheck-output/sqlite-example-run\\raw_snapshot.csv",
+      "location": "raw_snapshot.csv / input.data_sha256"
+    },
+    {
+      "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 0 个",
+      "source": "selfcheck-output\\toy.sqlite",
+      "location": "data_quality.outliers / outlier_summary"
     },
     {
       "claim": "缺失单元格 1 个；含缺失行 1 行",
@@ -359,6 +431,11 @@
     {
       "claim": "分组频数图",
       "source": "selfcheck-output/sqlite-example-run\\group_counts.png",
+      "location": "charts"
+    },
+    {
+      "claim": "分布图 biomarker_ng_ml（直方图+KDE）",
+      "source": "selfcheck-output/sqlite-example-run\\distribution_biomarker_ng_ml.png",
       "location": "charts"
     },
     {
@@ -444,9 +521,127 @@
     ],
     "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。"
   },
+  "data_dictionary": {
+    "id": {
+      "dtype": "int64",
+      "n_non_null": 37,
+      "n_missing": 0,
+      "n_unique": 37,
+      "role": "numeric",
+      "min": 1.0,
+      "max": 37.0,
+      "sample_values": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    "group_name": {
+      "dtype": "str",
+      "n_non_null": 37,
+      "n_missing": 0,
+      "n_unique": 3,
+      "role": "categorical",
+      "top_values": [
+        "high_dose",
+        "control",
+        "low_dose"
+      ],
+      "sample_values": [
+        "control",
+        "control",
+        "control"
+      ]
+    },
+    "biomarker_ng_ml": {
+      "dtype": "float64",
+      "n_non_null": 36,
+      "n_missing": 1,
+      "n_unique": 34,
+      "role": "numeric",
+      "min": 11.6,
+      "max": 20.2,
+      "sample_values": [
+        "12.1",
+        "13.4",
+        "11.8"
+      ]
+    },
+    "unit": {
+      "dtype": "str",
+      "n_non_null": 37,
+      "n_missing": 0,
+      "n_unique": 1,
+      "role": "categorical",
+      "top_values": [
+        "ng/mL"
+      ],
+      "sample_values": [
+        "ng/mL",
+        "ng/mL",
+        "ng/mL"
+      ]
+    }
+  },
+  "cleaning_rules": [
+    {
+      "issue": "missing",
+      "n_affected": 1,
+      "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+      "action": "record_only",
+      "recorded_in": [
+        "data_quality.missing",
+        "change_log",
+        "analysis_sample"
+      ]
+    },
+    {
+      "issue": "outlier",
+      "n_affected": 0,
+      "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+      "action": "flag_only_report",
+      "recorded_in": [
+        "data_quality.outliers",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    },
+    {
+      "issue": "duplicate",
+      "n_affected": 0,
+      "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+      "action": "report_only",
+      "recorded_in": [
+        "data_quality.duplicates",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    }
+  ],
+  "charts_detail": [
+    {
+      "file": "group_comparison.png",
+      "chart_type": "violin + jitter strip + mean 95% CI",
+      "purpose": "展示组间分布与均值差异",
+      "why_this_chart": "小提琴看分布形态，叠加抖动散点保留原始观测（小样本不只看均值），误差棒为均值 95% CI（非 SE）"
+    },
+    {
+      "file": "group_counts.png",
+      "chart_type": "bar chart",
+      "purpose": "各组样本量",
+      "why_this_chart": "检查分组是否均衡、是否有极小样本组（影响检验稳定性）"
+    },
+    {
+      "file": "distribution_biomarker_ng_ml.png",
+      "chart_type": "histogram + KDE",
+      "purpose": "展示连续变量的分布形态、偏态/多峰",
+      "why_this_chart": "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群"
+    }
+  ],
   "decision_trace": [
     "读取数据：selfcheck-output\\toy.sqlite（37 行 × 4 列）",
     "SQLite 表 'measurements' 列结构见 input.schema",
+    "SQLite 语句：SELECT * FROM \"measurements\"",
     "清洗步骤：summary()",
     "检测到单位列 'unit'，取值：ng/mL",
     "分析样本：n_total=37 → n_used=36（排除 1）；各组 n={'control': 12, 'high_dose': 13, 'low_dose': 11}",
@@ -455,13 +650,14 @@
     "敏感性分析：primary: n=36, p=2.92e-19; drop_exact_duplicates: n=34, p=1.05e-17; winsorize_target_1.5iqr: n=36, p=2.92e-19; exclude_outliers_1.5iqr: n=36, p=2.92e-19",
     "[primary] 分析类型：group_comparison"
   ],
-  "generated_at": "2026-12-15T09:26:28.408541+00:00",
+  "generated_at": "2026-12-15T23:36:16.003758+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
     "n_fields": 7
   },
+  "contract_alias_filled": [],
   "consistency_checks": {
     "overall": "pass",
     "n_pass": 13,
