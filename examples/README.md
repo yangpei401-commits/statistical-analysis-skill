@@ -42,9 +42,18 @@ python references/run_case.py --case examples/regression_case.json \
 
 `result.json`（`status`、`data_quality`+`change_log`、`descriptive`、`assumptions`、
 `inference`+后验/回归诊断、`effect_sizes.primary/all`、`confidence_intervals`、`interpretation`、
-`charts`、`reproducibility`、`evidence`、`warnings`、`needs_human_review`、`decision_trace`、
-`contract_check`）、`cleaned_data.csv`、PNG 图、`run.log`。
+`analysis_sample`、`sensitivity_analysis`、`charts`、`reproducibility`、`evidence`、
+`warnings`、`needs_human_review`、`decision_trace`、`contract_check`、`consistency_checks`）、
+`report.md`（由 `result.json` 渲染的人类可读报告）、`cleaned_data.csv`、PNG 图、`run.log`。
+
+单独使用：
+
+```bash
+python references/audit_result.py out/result.json        # 一致性自审（fail 退出码 1）
+python references/render_report.py out/result.json       # 重新渲染 report.md
+python benchmark/compare_baseline.py                     # 误用基线 vs Skill 流程对照演示
+```
 
 > 示意结果中的 `reproducibility.packages` 来自生成时的本机环境，仅用于说明字段结构；
-> 换环境运行时以实际版本为准（由 `record_environment()` 记录）。PNG 图与 `.sqlite` 数据库
-> 属二进制文件，未放入纯文本提交包，运行时按上述命令现生成。
+> 换环境运行时以实际版本为准（由 `record_environment()` 记录）。PNG 图、`report.md` 与
+> `.sqlite` 数据库属运行产物或二进制文件，未放入纯文本提交包，运行时按上述命令现生成。
