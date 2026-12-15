@@ -172,7 +172,10 @@
         "vif": 1.0
       }
     ],
-    "vif_note": "VIF>10 提示严重共线性，>5 需关注"
+    "vif_note": "VIF>10 提示严重共线性，>5 需关注",
+    "charts": [
+      "selfcheck-output/regression-run\\regression_diagnostics.png"
+    ]
   },
   "effect_sizes": {
     "primary": {
@@ -188,10 +191,32 @@
       "adj_r2": 0.987
     }
   },
-  "confidence_intervals": {},
+  "confidence_intervals": {
+    "coefficients": [
+      {
+        "term": "const",
+        "ci_low": 1.616567,
+        "ci_high": 3.131389
+      },
+      {
+        "term": "x1",
+        "ci_low": 1.998414,
+        "ci_high": 2.196244
+      },
+      {
+        "term": "x2",
+        "ci_low": -1.711491,
+        "ci_high": -1.343954
+      }
+    ],
+    "alpha": 0.05,
+    "meaning": "各回归系数的 95% 置信区间；不包含 0 对应 p<0.05。"
+  },
   "interpretation": "OLS 回归（n=30）：R²=0.9879，调整 R²=0.987，整体 F=1103.932818 (p=1.28e-26)。系数方向与大小见 inference.coefficients；是否具有实际意义需结合领域阈值，并检查残差正态性/同方差/VIF 诊断。",
   "charts": [
-    "regression_scatter.png"
+    "regression_diagnostics.png",
+    "regression_scatter.png",
+    "correlation_matrix.png"
   ],
   "reproducibility": {
     "python": "3.12.14",
@@ -207,7 +232,8 @@
     "missing_packages": [],
     "script_path": "references/run_case.py",
     "cleaned_data_path": "out/cleaned_data.csv",
-    "log_path": "out/run.log"
+    "log_path": "out/run.log",
+    "report_path": "out/report.md"
   },
   "evidence": [
     {
@@ -236,6 +262,11 @@
       "location": "descriptive"
     },
     {
+      "claim": "回归样本 n_used=30（n_records=30，缺失排除 0）",
+      "source": "result.json",
+      "location": "analysis_sample"
+    },
+    {
       "claim": "OLS 回归 R²=0.9879, adjR²=0.987, n=30",
       "source": "result.json",
       "location": "inference"
@@ -256,14 +287,31 @@
       "location": "inference.coefficients[x2]"
     },
     {
+      "claim": "残差诊断：Shapiro、Durbin-Watson、Breusch-Pagan",
+      "source": "result.json",
+      "location": "inference.residual_tests"
+    },
+    {
+      "claim": "回归诊断图（残差 vs 拟合、Normal Q-Q）",
+      "source": "selfcheck-output/regression-run\\regression_diagnostics.png",
+      "location": "charts"
+    },
+    {
       "claim": "散点图 y vs x1",
       "source": "selfcheck-output/regression-run\\regression_scatter.png",
+      "location": "charts"
+    },
+    {
+      "claim": "预测变量/结果相关矩阵",
+      "source": "selfcheck-output/regression-run\\correlation_matrix.png",
       "location": "charts"
     }
   ],
   "uncertainty": [],
   "warnings": [],
-  "needs_human_review": [],
+  "needs_human_review": [
+    "分析类型/变量由任务文本（task/question）识别，需人工核对"
+  ],
   "change_log": [
     {
       "step": "summary",
@@ -272,17 +320,184 @@
       "n_removed_total": 0
     }
   ],
+  "analysis_sample": {
+    "n_total": 30,
+    "n_used": 30,
+    "n_excluded": 0,
+    "reasons": {
+      "missing_or_invalid_model_columns": 0
+    }
+  },
+  "sensitivity_analysis": {
+    "variants": [
+      {
+        "name": "primary",
+        "definition": "主分析口径（列表删缺失 + OLS）",
+        "n_used": 30,
+        "statistic": 1103.932818,
+        "p_value": 1.28e-26,
+        "effect_name": "r_squared",
+        "effect_value": 0.9879,
+        "significant": true
+      },
+      {
+        "n_used": 30,
+        "statistic": 1103.932818,
+        "p_value": 1.28e-26,
+        "effect_name": "r_squared",
+        "effect_value": 0.9879,
+        "significant": true,
+        "coef_signs": {
+          "x1": 1,
+          "x2": -1
+        },
+        "name": "drop_exact_duplicates",
+        "definition": "删除完全重复行后重算"
+      },
+      {
+        "n_used": 30,
+        "statistic": 1103.932818,
+        "p_value": 1.28e-26,
+        "effect_name": "r_squared",
+        "effect_value": 0.9879,
+        "significant": true,
+        "coef_signs": {
+          "x1": 1,
+          "x2": -1
+        },
+        "name": "winsorize_y_1.5iqr",
+        "definition": "因变量 y 做 1.5×IQR 缩尾后重算"
+      },
+      {
+        "n_used": 30,
+        "statistic": 1103.932818,
+        "p_value": 1.28e-26,
+        "effect_name": "r_squared",
+        "effect_value": 0.9879,
+        "significant": true,
+        "coef_signs": {
+          "x1": 1,
+          "x2": -1
+        },
+        "name": "exclude_y_outliers_1.5iqr",
+        "definition": "剔除 y 的 1.5×IQR 外极端值后重算"
+      }
+    ],
+    "robust": true,
+    "effect_range": [
+      0.9879,
+      0.9879
+    ],
+    "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。",
+    "coefficient_signs_consistent": true
+  },
   "decision_trace": [
     "读取数据：submission/examples\\toy_regression.csv（30 行 × 3 列）",
     "清洗步骤：summary()",
-    "回归：y=y, x=['x1', 'x2']；R²=0.9879, adj R²=0.987"
+    "分析类型/变量由任务文本（task/question）识别，需人工核对",
+    "分析样本：n_total=30 → n_used=30（列表删缺失 0）",
+    "回归：y=y, x=['x1', 'x2']；R²=0.9879, adj R²=0.987",
+    "敏感性分析：primary: R²=0.9879, p=1.28e-26; drop_exact_duplicates: R²=0.9879, p=1.28e-26; winsorize_y_1.5iqr: R²=0.9879, p=1.28e-26; exclude_y_outliers_1.5iqr: R²=0.9879, p=1.28e-26",
+    "[primary] 分析类型：regression"
   ],
-  "generated_at": "2026-12-14T11:37:47.623215+00:00",
+  "generated_at": "2026-12-15T09:26:23.241471+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
     "n_fields": 8
+  },
+  "consistency_checks": {
+    "overall": "pass",
+    "n_pass": 11,
+    "n_warn": 0,
+    "n_fail": 0,
+    "checks": [
+      {
+        "id": "case_id_present",
+        "description": "结果包含 case_id",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "json_finite",
+        "description": "JSON 中无 NaN/Infinity",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_reported",
+        "description": "报告了所选检验方法",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "effect_size_reported",
+        "description": "报告主效应量（含方向/解释）",
+        "status": "pass",
+        "detail": "r_squared=0.9879"
+      },
+      {
+        "id": "confidence_interval_reported",
+        "description": "报告关键估计的置信区间",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "p_ci_consistency",
+        "description": "p<α 与 (1-α) CI 不含 0 一致",
+        "status": "na",
+        "detail": "该检验/效应量无与 0 可比的区间"
+      },
+      {
+        "id": "multiple_comparison_correction",
+        "description": "多组比较做了多重比较校正",
+        "status": "na",
+        "detail": "非多组比较"
+      },
+      {
+        "id": "assumptions_checked",
+        "description": "参数检验前报告正态性/方差齐性检验",
+        "status": "na",
+        "detail": "回归"
+      },
+      {
+        "id": "test_design_match",
+        "description": "检验方法与组数匹配",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sample_accounting",
+        "description": "样本量核算：n_used + n_excluded = n_total",
+        "status": "pass",
+        "detail": "n_total=30, n_used=30, n_excluded=0"
+      },
+      {
+        "id": "cleaning_logged",
+        "description": "缺失/重复/异常检测与清洗留有记录",
+        "status": "pass",
+        "detail": "change_log_entries=1"
+      },
+      {
+        "id": "change_log_accounting",
+        "description": "change_log 汇总账目（n_before - n_after = n_removed_total）",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sensitivity_checked",
+        "description": "对去重/异常值处理做了敏感性分析",
+        "status": "pass",
+        "detail": "robust=True"
+      },
+      {
+        "id": "contract_fields",
+        "description": "output_contract 字段齐全",
+        "status": "pass",
+        "detail": "[]"
+      }
+    ]
   },
   "_note": "示意输出：由 references/run_case.py 在合成玩具数据 (examples/toy_regression.csv) 上生成，非正式案例结果"
 }
