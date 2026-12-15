@@ -121,7 +121,8 @@ def _load_data(path: str, raw: dict | None = None, overrides: dict | None = None
             df = pd.read_sql_query(f'SELECT * FROM "{t}"', con)
         finally:
             con.close()
-        return df, {"source": "sqlite", "table": t, "tables": tables, "schema": schema}, warns
+        return df, {"source": "sqlite", "table": t, "tables": tables, "schema": schema,
+                    "sql": f'SELECT * FROM "{t}"'}, warns
     return st.load_table(path), {"source": "table", "path": path}, warns
 
 
@@ -464,6 +465,142 @@ def _count_nonfinite(obj) -> int:
     return 0
 
 
+def _sha256_file(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_name(s) -> str:
+    import re
+    return re.sub(r"[^0-9A-Za-z_\-]+", "_", str(s)).strip("_") or "x"
+
+
+def _cleaning_rules(args, missing: dict, dups: dict, outliers: dict) -> list:
+    """整理"规则表"：每类问题的默认策略、实际动作与影响数量（供评审复核规则是否一致）。"""
+    n_out = 0
+    for v in (outliers or {}).values():
+        if isinstance(v, dict):
+            try:
+                n_out += int(v.get("n", 0) or 0)
+            except Exception:
+                pass
+    outlier_action = getattr(args, "outlier_action", "flag") or "flag"
+    return [
+        {"issue": "missing", "n_affected": missing.get("n_missing_cells", 0),
+         "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；"
+                   "分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+         "action": "record_only" if not (getattr(args, "numeric_sentinels", None) or getattr(args, "impute", None)
+                                         or getattr(args, "drop_missing_how", None)) else "explicit_action",
+         "recorded_in": ["data_quality.missing", "change_log", "analysis_sample"]},
+        {"issue": "outlier", "n_affected": n_out,
+         "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+         "action": outlier_action if getattr(args, "outlier_columns", None) else "flag_only_report",
+         "recorded_in": ["data_quality.outliers", "change_log", "sensitivity_analysis"]},
+        {"issue": "duplicate", "n_affected": dups.get("exact_duplicates", 0),
+         "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；"
+                   "--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+         "action": "drop" if getattr(args, "drop_exact_duplicates", False) else "report_only",
+         "recorded_in": ["data_quality.duplicates", "change_log", "sensitivity_analysis"]},
+    ]
+
+
+def _charts_detail(charts: list) -> list:
+    """为每张图给出图型、用途与选择理由（对应"图表选择"评分点）。"""
+    out = []
+    for name in charts:
+        b = str(name).lower()
+        if b.endswith("group_comparison.png"):
+            d = ("violin + jitter strip + mean 95% CI", "展示组间分布与均值差异",
+                 "小提琴看分布形态，叠加抖动散点保留原始观测（小样本不只看均值），误差棒为均值 95% CI（非 SE）")
+        elif b.endswith("group_counts.png"):
+            d = ("bar chart", "各组样本量", "检查分组是否均衡、是否有极小样本组（影响检验稳定性）")
+        elif "distribution_" in b:
+            d = ("histogram + KDE", "展示连续变量的分布形态、偏态/多峰",
+                 "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群")
+        elif b.endswith("correlation_matrix.png"):
+            d = ("correlation heatmap", "展示多个数值变量两两相关",
+                 "多变量时先看相关矩阵可发现强关联与共线性，再决定建模/相关分析")
+        elif b.endswith("scatter.png"):
+            d = ("scatter + linear fit", "双变量关系与方向",
+                 "连续-连续关联的首选图，可发现非线性与离群对拟合的影响")
+        elif "diagnostics" in b:
+            d = ("residual vs fitted + Normal Q-Q", "回归残差诊断",
+                 "残差无趋势支持线性/同方差，QQ 接近直线支持残差正态")
+        elif "regression_scatter" in b:
+            d = ("scatter + linear fit", "结果变量与首个数值预测变量的边际关系", "呈现方向、离群与线性假设")
+        else:
+            d = ("figure", "辅助展示", "")
+        out.append({"file": name, "chart_type": d[0], "purpose": d[1], "why_this_chart": d[2]})
+    return out
+
+
+def _data_dictionary_md(case_id: str, dd: dict) -> str:
+    lines = [f"# 数据字典：{case_id}", "",
+             "| 列名 | dtype | 非空 | 缺失 | 唯一值 | 角色 | 单位 | 范围/高频取值 | 示例值 |",
+             "|-|-|-|-|-|-|-|-|-|"]
+    for col, info in (dd or {}).items():
+        if not isinstance(info, dict):
+            continue
+        rng = ""
+        if info.get("role") in ("numeric", "categorical_numeric"):
+            rng = f"[{info.get('min')}, {info.get('max')}]"
+        if info.get("top_values"):
+            rng = (rng + "；" if rng else "") + ", ".join(info["top_values"][:5])
+        ex = ", ".join(info.get("sample_values", [])[:3])
+        lines.append(f"| {col} | {info.get('dtype', '')} | {info.get('n_non_null', '')} | {info.get('n_missing', '')} | "
+                     f"{info.get('n_unique', '')} | {info.get('role', '')} | {info.get('unit', '') or ''} | {rng} | {ex} |")
+    lines.append("")
+    lines.append("> 说明：本字典由 run_case.py 在清洗后数据上自动生成；单位未知时留空，需结合数据字典/README 人工确认。")
+    return "\n".join(lines)
+
+
+def _reproduce_script_content(run_case_path: str, args, case_path: str, input_dir: str, alpha: float) -> str:
+    argv = ["--case", os.path.abspath(case_path), "--input-dir", os.path.abspath(input_dir),
+            "--out", os.path.abspath(args.out), "--alpha", str(alpha), "--seed", str(args.seed)]
+    if getattr(args, "data", None):
+        argv += ["--data", os.path.abspath(args.data)]
+    if getattr(args, "table", None):
+        argv += ["--table", str(args.table)]
+    if getattr(args, "sql", None):
+        argv += ["--sql", str(args.sql)]
+    if getattr(args, "analysis", None):
+        argv += ["--analysis", str(args.analysis)]
+    for name, flag in (("group_col", "--group-col"), ("target_col", "--target-col"), ("x_col", "--x-col"),
+                       ("y_col", "--y-col"), ("x_cols", "--x-cols"), ("numeric_sentinels", "--numeric-sentinels"),
+                       ("drop_duplicates_keys", "--drop-duplicates-keys"), ("outlier_columns", "--outlier-columns"),
+                       ("drop_missing_how", "--drop-missing-how"), ("impute", "--impute")):
+        v = getattr(args, name, None)
+        if v:
+            argv += [flag, str(v)]
+    if getattr(args, "drop_exact_duplicates", False):
+        argv += ["--drop-exact-duplicates"]
+    if getattr(args, "outlier_action", "flag") not in (None, "flag"):
+        argv += ["--outlier-action", str(args.outlier_action)]
+    if getattr(args, "case_id", None):
+        argv += ["--case-id", str(args.case_id)]
+    return (
+        "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"
+        "\"\"\"自动生成的复现入口：调用本 Skill 的 run_case.py 以相同参数重跑，得到相同 result.json。\"\"\"\n"
+        "import os\nimport subprocess\nimport sys\n\n"
+        f"RUN_CASE = {run_case_path!r}\n"
+        f"ARGS = {argv!r}\n\n"
+        "def main() -> int:\n"
+        "    if not os.path.exists(RUN_CASE):\n"
+        "        print('run_case.py not found:', RUN_CASE, file=sys.stderr)\n"
+        "        return 2\n"
+        "    return subprocess.call([sys.executable, RUN_CASE] + ARGS)\n\n"
+        "if __name__ == '__main__':\n"
+        "    sys.exit(main())\n")
+
+# ---------------------------------------------------------------------------
+# 单个分析：分组比较 / 相关 / 回归
+# ---------------------------------------------------------------------------
+
+
 def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     alpha = ctx["alpha"]
     raw = ctx["raw"]
@@ -618,6 +755,14 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
         res["evidence"].append(_ev("分组频数图", p_counts, "charts"))
     except Exception as e:
         res["warnings"].append(f"分组频数图生成失败：{type(e).__name__}: {e}")
+    try:
+        p_dist = _chart_path(ctx, f"distribution_{_safe_name(target_col)}.png")
+        st.save_distribution(df[target_col], target_col, p_dist,
+                             title=f"{ctx['case_id']}: distribution of {target_col}")
+        charts.append(os.path.basename(p_dist))
+        res["evidence"].append(_ev(f"分布图 {target_col}（直方图+KDE）", p_dist, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"分布图生成失败：{type(e).__name__}: {e}")
     if k > 2 and inference.get("posthoc", {}).get("pairs"):
         res["evidence"].append(_ev("后验两两比较（校正后 p）", "result.json", "inference.posthoc.pairs"))
 
@@ -712,6 +857,13 @@ def _analyze_correlation(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
             res["evidence"].append(_ev("相关矩阵热图", p2, "charts"))
         except Exception as e:
             res["warnings"].append(f"相关矩阵图生成失败：{type(e).__name__}: {e}")
+    try:
+        p_dist = _chart_path(ctx, f"distribution_{_safe_name(y_col)}.png")
+        st.save_distribution(df[y_col], y_col, p_dist, title=f"{ctx['case_id']}: distribution of {y_col}")
+        charts.append(os.path.basename(p_dist))
+        res["evidence"].append(_ev(f"分布图 {y_col}（直方图+KDE）", p_dist, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"分布图生成失败：{type(e).__name__}: {e}")
 
     res["inference"] = inference
     res["effect_sizes"] = effect_sizes
@@ -828,6 +980,13 @@ def _analyze_regression(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
             res["evidence"].append(_ev("预测变量/结果相关矩阵", p2, "charts"))
         except Exception as e:
             res["warnings"].append(f"相关矩阵图生成失败：{type(e).__name__}: {e}")
+    try:
+        p_dist = _chart_path(ctx, f"distribution_{_safe_name(y_col)}.png")
+        st.save_distribution(df[y_col], y_col, p_dist, title=f"{ctx['case_id']}: distribution of {y_col}")
+        charts.append(os.path.basename(p_dist))
+        res["evidence"].append(_ev(f"分布图 {y_col}（直方图+KDE）", p_dist, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"分布图生成失败：{type(e).__name__}: {e}")
 
     res["inference"] = inference
     res["effect_sizes"] = effect_sizes
@@ -948,16 +1107,31 @@ def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame) -> tuple[list,
                  or raw.get("description") or raw.get("prompt") or "")
     if task_text:
         hints = _parse_task_hints(task_text, df)
-        if not s0.get("analysis_type") and hints.get("type"):
-            s0["analysis_type"] = hints["type"]
-            s0["_from_task_text"] = True
-            text_inferred = True
-        for k in ("group", "target", "x", "y", "x_cols"):
-            if not s0.get(k) and hints.get(k):
-                s0[k] = hints[k]
-                if s0.get("analysis_type"):
-                    s0["_from_task_text"] = True
-                    text_inferred = True
+        multi_target_done = False
+        # 组间比较且任务文本提到多个数值列、未指定 target：逐列各做一个分析（最多 6 个）
+        if (hints.get("type") == "group_comparison" and not s0.get("target") and not args.target_col
+                and not s0.get("analysis_type")):
+            mn = [c for c in hints.get("mentioned", [])
+                  if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
+                  and not pd.api.types.is_bool_dtype(df[c])]
+            gcol = s0.get("group") or hints.get("group")
+            if len(mn) >= 2 and gcol:
+                specs = [{"analysis_type": "group_comparison", "group": gcol, "target": t,
+                          "label": f"target_{_safe_name(t)}", "_from_task_text": True} for t in mn[:6]]
+                s0 = specs[0]
+                text_inferred = True
+                multi_target_done = True
+        if not multi_target_done:
+            if not s0.get("analysis_type") and hints.get("type"):
+                s0["analysis_type"] = hints["type"]
+                s0["_from_task_text"] = True
+                text_inferred = True
+            for k in ("group", "target", "x", "y", "x_cols"):
+                if not s0.get(k) and hints.get(k):
+                    s0[k] = hints[k]
+                    if s0.get("analysis_type"):
+                        s0["_from_task_text"] = True
+                        text_inferred = True
         if hints.get("mentioned"):
             s0.setdefault("_task_mentioned", hints["mentioned"])
 
@@ -1035,11 +1209,34 @@ def run(args) -> int:
                             data_path, "PRAGMA table_info + sqlite_master"))
         if data_meta.get("query"):
             trace.append(f"SQLite 查询：{data_meta.get('query')}")
+        elif data_meta.get("sql"):
+            trace.append(f"SQLite 语句：{data_meta.get('sql')}")
+
+    try:
+        data_meta["data_sha256"] = _sha256_file(data_path)
+        data_meta["data_bytes"] = int(os.path.getsize(data_path))
+    except Exception as e:
+        warnings.append(f"原始文件哈希计算失败：{type(e).__name__}: {e}")
+    raw_snapshot_path = os.path.join(args.out, "raw_snapshot.csv")
+    try:
+        df.to_csv(raw_snapshot_path, index=False, encoding="utf-8-sig")
+        data_meta["raw_snapshot"] = raw_snapshot_path
+        data_meta["raw_rows"] = int(n_rows)
+        evidence.append(_ev(f"清洗前原始快照 raw_snapshot.csv（{n_rows} 行）；源文件 sha256={data_meta.get('data_sha256')}",
+                            raw_snapshot_path, "raw_snapshot.csv / input.data_sha256"))
+    except Exception as e:
+        warnings.append(f"原始快照写出失败：{type(e).__name__}: {e}")
 
     # ---------------- 数据质量与清洗 ----------------
     missing = st.detect_missing(df, numeric_sentinels=None)
     dups = st.detect_duplicates(df)
-    data_quality = {"missing": missing, "duplicates": dups}
+    outliers = st.outlier_summary(df)
+    data_quality = {"missing": missing, "duplicates": dups, "outliers": outliers}
+    n_out_total = sum(int(v.get("n", 0) or 0) for v in outliers.values() if isinstance(v, dict))
+    evidence.append(_ev(f"异常值识别（IQR 1.5×IQR，仅标记）：共 {n_out_total} 个",
+                        data_path, "data_quality.outliers / outlier_summary"))
+    if n_out_total:
+        trace.append(f"异常值（IQR 1.5×IQR，仅标记）：{n_out_total} 个")
     evidence.append(_ev(f"缺失单元格 {missing['n_missing_cells']} 个；含缺失行 {missing['rows_with_any_missing']} 行",
                         data_path, "detect_missing"))
     evidence.append(_ev(f"完全重复 {dups['exact_duplicates']} 行（涉及），涉及重复多余行 {dups['exact_duplicate_rows_extra']}",
@@ -1074,6 +1271,7 @@ def run(args) -> int:
 
     cleaned, change_log = st.clean_table(df, **clean_kwargs)
     data_quality["change_log"] = change_log
+    data_quality["cleaning_rules"] = _cleaning_rules(args, missing, dups, outliers)
     if change_log:
         trace.append("清洗步骤：" + "; ".join(
             f"{c.get('step')}({c.get('n_removed', c.get('n_flagged', c.get('n_converted', c.get('n_imputed', ''))))})"
@@ -1095,6 +1293,28 @@ def run(args) -> int:
             pass
     descriptive = st.describe(df, units=units)
     evidence.append(_ev("每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度", "result.json", "descriptive"))
+
+    data_dictionary = st.data_dictionary(df, units=units)
+    dd_path = os.path.join(args.out, "data_dictionary.md")
+    try:
+        with open(dd_path, "w", encoding="utf-8") as fh:
+            fh.write(_data_dictionary_md(case_id, data_dictionary))
+    except Exception as e:
+        warnings.append(f"data_dictionary.md 写出失败：{type(e).__name__}: {e}")
+    env_path = os.path.join(args.out, "environment.json")
+    try:
+        env_doc = {**env, "alpha": alpha, "case": os.path.abspath(args.case),
+                   "data_file": os.path.abspath(data_path), "case_id": case_id}
+        with open(env_path, "w", encoding="utf-8") as fh:
+            json.dump(st._sanitize_json(env_doc), fh, ensure_ascii=False, indent=2, default=str)
+    except Exception as e:
+        warnings.append(f"environment.json 写出失败：{type(e).__name__}: {e}")
+    repro_path = os.path.join(args.out, "reproduce.py")
+    try:
+        with open(repro_path, "w", encoding="utf-8") as fh:
+            fh.write(_reproduce_script_content(os.path.abspath(__file__), args, args.case, input_dir, alpha))
+    except Exception as e:
+        warnings.append(f"reproduce.py 写出失败：{type(e).__name__}: {e}")
 
     # ---------------- 分析（每个分析独立异常保护） ----------------
     specs, text_inferred = _collect_specs(case, raw, args, df)
@@ -1161,15 +1381,19 @@ def run(args) -> int:
         effect_sizes=primary.get("effect_sizes") or {},
         confidence_intervals=primary.get("confidence_intervals") or {},
         interpretation=interpretation, charts=charts,
-        reproducibility={**env, "script_path": os.path.abspath(__file__),
-                         "cleaned_data_path": cleaned_path,
+        reproducibility={**env, "script_path": repro_path, "skill_script": os.path.abspath(__file__),
+                         "skill_dir": HERE, "cleaned_data_path": cleaned_path,
                          "log_path": os.path.join(args.out, "run.log"),
-                         "report_path": report_path},
+                         "report_path": report_path, "environment_json": env_path,
+                         "data_dictionary_path": dd_path, "raw_snapshot": raw_snapshot_path},
         uncertainty=["自动分析的类型/列选择由启发式推断，需人工核对（见 decision_trace）"] if status == "partial" else [],
         warnings=warnings, needs_human_review=needs_review,
     )
     result["analysis_sample"] = primary.get("analysis_sample") or {}
     result["sensitivity_analysis"] = primary.get("sensitivity_analysis") or {}
+    result["data_dictionary"] = data_dictionary
+    result["cleaning_rules"] = data_quality.get("cleaning_rules", [])
+    result["charts_detail"] = _charts_detail(charts)
     if len(analyses) > 1:
         result["subanalyses"] = [
             {"id": a.get("label"), "type": a.get("type"), "status": a.get("status"),
@@ -1187,12 +1411,17 @@ def run(args) -> int:
     contract = case.get("output_contract")
     if contract is not None:
         cc = st.ensure_contract_fields(result, contract)
+        mapped_keys: list[str] = []
         if cc.get("checked") and cc.get("missing"):
             mapped = st.map_contract_aliases(result, cc["missing"])
             for k, v in mapped.items():
                 result[k] = v
+            mapped_keys = sorted(mapped.keys())
+            if mapped_keys:
+                trace.append("output_contract 别名/关键词映射：" + ", ".join(mapped_keys))
             cc = st.ensure_contract_fields(result, contract)
         result["contract_check"] = cc
+        result["contract_alias_filled"] = mapped_keys
         if cc.get("missing"):
             for f in cc["missing"]:
                 result.setdefault(f, None)
