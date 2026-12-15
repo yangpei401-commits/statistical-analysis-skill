@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 (2026-12-16)
+
+- 输出目录交付物补全：新增清洗前原始快照 `raw_snapshot.csv`、`input.data_sha256` / `data_bytes` / `raw_rows`、`data_dictionary.md`（列名、dtype、非空/缺失、唯一值、角色、单位、范围/高频值、示例值）、`environment.json`、一键复现脚本 `reproduce.py`（以相同参数调用 `run_case.py`）；`reproducibility` 增加 `skill_script/skill_dir/environment_json/data_dictionary_path/raw_snapshot`，`script_path` 指向输出目录内的 `reproduce.py`。
+- `result.json` 新增 `data_dictionary`、`cleaning_rules`（缺失/异常/重复的默认策略、实际动作、影响数与记录位置）、`charts_detail`（每张图的图型/用途/选择理由）与 `contract_alias_filled`；`data_quality` 新增逐列 `outliers`（IQR 计数、比例、上下界）与 `cleaning_rules`。
+- 组间比较 / 相关 / 回归均新增目标变量分布图（直方图+KDE），图表说明覆盖分布、组间、频数、相关矩阵、散点与回归诊断。
+- `map_contract_aliases()` 增加关键词回退映射（token 精确匹配，避免子串误配；支持 `statistical_test_used`、`descriptive_statistics`、`missing_summary`、`chart_rationale`、`raw_snapshot_path`、`cleaned_data_path`、`practical_interpretation` 等），仍无法映射才置 null；映射记录写入 `decision_trace`。
+- 任务文本要求组间比较且提到多个数值列、未指定 target 时，逐列各做一次比较并写入 `subanalyses`（最多 6 个，含 `target_<列>` 图表前缀）。
+- 绘图统一 `_configure_matplotlib()`：自动探测 CJK 字体（Noto Sans CJK / WenQuanYi / SimHei / Microsoft YaHei 等）并禁用 unicode minus，中文列名不再出现方框缺字。
+- SQLite `input` 记录实际执行的 `sql`（表读取为 `SELECT * FROM "<table>"`）。
+- 新增单元测试 5 项（数据字典/异常值汇总、关键词契约映射、输出产物与字段、多数值列任务文本、模糊契约）；run_case 自检 15 项；当前单元测试 28 项、引擎自检 37 项全部通过。
+
 ## 1.3.0 (2026-12-15)
 
 - 新增 `audit_result()` 交付前一致性自审（14 项：case_id、严格 JSON、检验/效应量/CI 报告、p 与 95% CI 结论一致、多重比较校正、假设检验前置、检验与组数匹配、样本量核算、清洗记录、change_log 账目、敏感性分析、契约字段）；`run_case.py` 自动写入 `consistency_checks`，fail 时降为 `partial`；新增 CLI `references/audit_result.py`。
