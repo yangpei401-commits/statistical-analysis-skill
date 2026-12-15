@@ -754,7 +754,7 @@ def correlation(x, y, method: str = "auto", alpha: float = 0.05) -> Dict:
 
 
 def linear_regression(df: pd.DataFrame, y: str, x_cols: Sequence[str], alpha: float = 0.05,
-                      dummy_encode: bool = True) -> Dict:
+                      dummy_encode: bool = True, plot_path: Optional[str] = None) -> Dict:
     """多元线性回归（OLS，statsmodels）。
 
     - 仅使用 y 与 x_cols 涉及的列，按列表删缺失（报告删除行数）
@@ -826,6 +826,12 @@ def linear_regression(df: pd.DataFrame, y: str, x_cols: Sequence[str], alpha: fl
             out["vif_note"] = "VIF>10 提示严重共线性，>5 需关注"
     except Exception as e:
         out["vif_error"] = f"{type(e).__name__}: {e}"
+    if plot_path:
+        try:
+            out["charts"] = [save_residual_plots(np.asarray(resid, dtype=float),
+                                                 np.asarray(model.fittedvalues, dtype=float), plot_path)]
+        except Exception as e:
+            out["plot_error"] = f"{type(e).__name__}: {e}"
     return out
 
 
@@ -1194,6 +1200,77 @@ def save_scatter(x, y, xlabel, ylabel, out_path, title=None) -> str:
     return out_path
 
 
+def save_residual_plots(residuals, fitted, out_path, title=None) -> str:
+    """回归诊断两联图：残差 vs 拟合值（含 0 线与 LOWESS 趋势）、残差 QQ 图。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from scipy import stats as _stats
+    r = np.asarray(residuals, dtype=float); f = np.asarray(fitted, dtype=float)
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4), dpi=150)
+    axes[0].scatter(f, r, s=14, alpha=0.55, edgecolors="none")
+    axes[0].axhline(0, color="#C44E52", lw=1.2)
+    axes[0].set_xlabel("fitted"); axes[0].set_ylabel("residual")
+    axes[0].set_title("Residuals vs fitted")
+    (osm, osr), _ = _stats.probplot(r, dist="norm")
+    axes[1].scatter(osm, osr, s=14, alpha=0.55, edgecolors="none")
+    lim = [min(osm.min(), osr.min()), max(osm.max(), osr.max())]
+    axes[1].plot(lim, lim, color="#C44E52", lw=1.2)
+    axes[1].set_xlabel("theoretical quantiles"); axes[1].set_ylabel("sample quantiles")
+    axes[1].set_title("Normal Q-Q")
+    if title:
+        fig.suptitle(title)
+    fig.tight_layout(); fig.savefig(out_path); plt.close(fig)
+    return out_path
+
+
+def save_correlation_matrix(df, cols=None, out_path="correlation_matrix.png",
+                            method="pearson", title=None) -> str:
+    """相关矩阵热图（数值列；含显著星号标注）。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    num = df.select_dtypes(include=[np.number])
+    if cols:
+        cols = [c for c in cols if c in num.columns]
+    else:
+        cols = list(num.columns)
+    if len(cols) < 2:
+        raise ValueError("至少需要 2 个数值列才能画相关矩阵")
+    sub = num[cols].apply(pd.to_numeric, errors="coerce").dropna()
+    corr = sub.corr(method=method)
+    n = len(sub)
+    fig, ax = plt.subplots(figsize=(max(4, 0.6 * len(cols) + 1.5), max(3.5, 0.55 * len(cols) + 1.5)), dpi=150)
+    im = ax.imshow(corr.to_numpy(dtype=float), vmin=-1, vmax=1, cmap="RdBu_r")
+    ax.set_xticks(range(len(cols))); ax.set_xticklabels(cols, rotation=45, ha="right")
+    ax.set_yticks(range(len(cols))); ax.set_yticklabels(cols)
+    for i in range(len(cols)):
+        for j in range(len(cols)):
+            v = corr.iat[i, j]
+            ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=8,
+                    color="white" if abs(v) > 0.6 else "black")
+    fig.colorbar(im, ax=ax, shrink=0.8)
+    ax.set_title(title or f"{method} correlation matrix (n={n})")
+    fig.tight_layout(); fig.savefig(out_path); plt.close(fig)
+    return out_path
+
+
+def save_group_counts(series, xlabel, out_path="group_counts.png", title=None, top=15) -> str:
+    """分类变量频数条形图（最多展示前 top 个取值）。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    vc = pd.Series(series).astype("object").fillna("<missing>").value_counts().head(top)
+    fig, ax = plt.subplots(figsize=(max(4, 0.55 * len(vc) + 1.5), 3.8), dpi=150)
+    ax.bar(range(len(vc)), vc.to_numpy(), color="#4C72B0", alpha=0.85)
+    ax.set_xticks(range(len(vc))); ax.set_xticklabels([str(x) for x in vc.index], rotation=30, ha="right")
+    ax.set_xlabel(xlabel); ax.set_ylabel("count")
+    if title:
+        ax.set_title(title)
+    fig.tight_layout(); fig.savefig(out_path); plt.close(fig)
+    return out_path
+
+
 # ---------------------------------------------------------------------------
 # 12. result.json 组装
 # ---------------------------------------------------------------------------
@@ -1235,3 +1312,437 @@ def write_result(result: Dict, out_path: str) -> str:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(clean, f, ensure_ascii=False, indent=2, default=str, allow_nan=False)
     return out_path
+
+
+# ---------------------------------------------------------------------------
+# 13. 一致性自审（交付前门禁）与契约别名映射
+# ---------------------------------------------------------------------------
+
+def audit_result(result: Dict) -> Dict:
+    """对 result.json 做统计一致性与完整性自审，返回 {overall, n_pass, n_warn, n_fail, checks}。
+
+    检查项覆盖常见统计误用：p 与 95% CI 结论一致性、检验方法与组数匹配、
+    多组比较是否多重校正、参数检验前是否报告假设检验、效应量与区间是否齐备、
+    样本量核算是否自洽、change_log 账目、output_contract 字段齐全、严格 JSON。
+    """
+    import math as _math
+    checks: List[Dict[str, Any]] = []
+
+    def add(cid: str, desc: str, status: str, detail: str = "") -> None:
+        checks.append({"id": cid, "description": desc, "status": status, "detail": detail})
+
+    r = result or {}
+    add("case_id_present", "结果包含 case_id", "pass" if r.get("case_id") else "fail")
+
+    def has_nonfinite(o: Any) -> bool:
+        if isinstance(o, float):
+            return not _math.isfinite(o)
+        if isinstance(o, dict):
+            return any(has_nonfinite(v) for v in o.values())
+        if isinstance(o, (list, tuple)):
+            return any(has_nonfinite(v) for v in o)
+        return False
+
+    add("json_finite", "JSON 中无 NaN/Infinity", "fail" if has_nonfinite(r) else "pass")
+
+    inf = r.get("inference") or {}
+    test = inf.get("test")
+    if not test and inf.get("method") and inf.get("r") is not None:
+        test = f"{inf.get('method')} correlation"
+    tl = str(test or "").lower()
+    design = ((r.get("assumptions") or {}).get("design") or {})
+    k = design.get("n_groups") or design.get("k") or design.get("n_levels")
+    is_error = (not test) or tl in ("none", "error", "") or bool(inf.get("error"))
+    add("test_reported", "报告了所选检验方法", "warn" if is_error else "pass",
+        "" if not is_error else str(inf.get("error", test)))
+
+    is_nonparam = any(x in tl for x in ("kruskal", "mann", "wilcoxon", "friedman", "dunn",
+                                        "spearman", "kendall"))
+    is_corr = any(x in tl for x in ("correlation", "pearson", "spearman", "kendall"))
+    is_ttest = any(x in tl for x in ("student t", "welch t", "paired t", "t-test", "t test"))
+    is_anova = ("anova" in tl) and ("kruskal" not in tl)
+    is_reg = ("regression" in tl) or ("ols" in tl)
+
+    eff = ((r.get("effect_sizes") or {}).get("primary") or {})
+    add("effect_size_reported", "报告主效应量（含方向/解释）",
+        "pass" if eff.get("name") and eff.get("value") is not None else "warn",
+        f"{eff.get('name')}={eff.get('value')}" if eff else "缺少 effect_sizes.primary")
+
+    ci_wrap = r.get("confidence_intervals") or {}
+    ci = ci_wrap.get("primary") if isinstance(ci_wrap.get("primary"), dict) else None
+    has_ci = bool(ci and ci.get("low") is not None and ci.get("high") is not None) or bool(
+        ci_wrap.get("coefficients") or ci_wrap.get("all"))
+    add("confidence_interval_reported", "报告关键估计的置信区间", "pass" if has_ci else "warn")
+
+    p = inf.get("p_value")
+    alpha = inf.get("alpha", 0.05)
+    comparable = is_ttest or is_corr
+    if (comparable and p is not None and ci
+            and ci.get("low") is not None and ci.get("high") is not None):
+        excludes_zero = not (float(ci["low"]) <= 0 <= float(ci["high"]))
+        if bool(float(p) < float(alpha)) != excludes_zero:
+            add("p_ci_consistency", "p<α 与 (1-α) CI 不含 0 一致", "warn",
+                f"p={p}, CI=[{ci.get('low')}, {ci.get('high')}]")
+        else:
+            add("p_ci_consistency", "p<α 与 (1-α) CI 不含 0 一致", "pass")
+    else:
+        add("p_ci_consistency", "p<α 与 (1-α) CI 不含 0 一致", "na", "该检验/效应量无与 0 可比的区间")
+
+    ph = inf.get("posthoc") or {}
+    if k is not None and k > 2:
+        method = str(ph.get("method", ""))
+        corrected = bool(method) and any(w in method.lower() for w in
+                                         ["tukey", "dunn", "holm", "bonferroni", "fdr", "bh"])
+        add("multiple_comparison_correction", "多组比较做了多重比较校正",
+            "pass" if corrected else "fail", f"k={k}, posthoc={method or 'none'}")
+    else:
+        add("multiple_comparison_correction", "多组比较做了多重比较校正", "na", "非多组比较")
+
+    parametric = (is_ttest or is_anova) and not is_nonparam
+    if parametric:
+        ass = r.get("assumptions") or {}
+        has_ass = bool(ass.get("normality")) and bool(
+            ass.get("variance_homogeneity") or ("paired" in tl))
+        add("assumptions_checked", "参数检验前报告正态性/方差齐性检验", "pass" if has_ass else "fail")
+    else:
+        add("assumptions_checked", "参数检验前报告正态性/方差齐性检验", "na",
+            "回归" if is_reg else ("相关" if is_corr else "非参数/描述"))
+
+    if is_ttest and k is not None and k > 2:
+        add("test_design_match", "检验方法与组数匹配（未用两样本 t 检验比较 >2 组）", "fail",
+            f"test={test}, k={k}")
+    elif test and not is_error:
+        add("test_design_match", "检验方法与组数匹配", "pass")
+    else:
+        add("test_design_match", "检验方法与组数匹配", "na")
+
+    sa = r.get("analysis_sample") or {}
+    if sa.get("n_total") is not None and sa.get("n_used") is not None and sa.get("n_excluded") is not None:
+        ok = int(sa["n_used"]) + int(sa["n_excluded"]) == int(sa["n_total"])
+        add("sample_accounting", "样本量核算：n_used + n_excluded = n_total",
+            "pass" if ok else "fail", f"n_total={sa.get('n_total')}, n_used={sa.get('n_used')}, "
+                                      f"n_excluded={sa.get('n_excluded')}")
+    else:
+        add("sample_accounting", "样本量核算：n_used + n_excluded = n_total", "na", "未提供 analysis_sample")
+
+    dq = r.get("data_quality") or {}
+    cl = r.get("change_log") or dq.get("change_log") or []
+    clean_data = (int(dq.get("missing", {}).get("n_missing_cells", 0) or 0) == 0
+                  and int(dq.get("duplicates", {}).get("exact_duplicates", 0) or 0) == 0)
+    add("cleaning_logged", "缺失/重复/异常检测与清洗留有记录",
+        "pass" if (cl or clean_data) else "warn", f"change_log_entries={len(cl)}")
+
+    summary = [c for c in cl if isinstance(c, dict) and c.get("step") == "summary"]
+    if summary and summary[-1].get("n_removed_total") is not None:
+        s = summary[-1]
+        ok = (int(s.get("n_before", 0)) - int(s.get("n_after", 0))) == int(s.get("n_removed_total", 0))
+        add("change_log_accounting", "change_log 汇总账目（n_before - n_after = n_removed_total）",
+            "pass" if ok else "fail")
+    else:
+        add("change_log_accounting", "change_log 汇总账目", "na", "无汇总条目")
+
+    sens = r.get("sensitivity_analysis") or {}
+    if sens.get("variants"):
+        add("sensitivity_checked", "对去重/异常值处理做了敏感性分析",
+            "pass" if sens.get("robust") in (True, False) else "warn", f"robust={sens.get('robust')}")
+    else:
+        add("sensitivity_checked", "对去重/异常值处理做了敏感性分析", "na")
+
+    cc = r.get("contract_check")
+    if cc and cc.get("checked"):
+        add("contract_fields", "output_contract 字段齐全",
+            "pass" if cc.get("present") else "fail", str(cc.get("missing")))
+    else:
+        add("contract_fields", "output_contract 字段齐全", "na", "无结构化 contract")
+
+    n_fail = sum(1 for c in checks if c["status"] == "fail")
+    n_warn = sum(1 for c in checks if c["status"] == "warn")
+    n_pass = sum(1 for c in checks if c["status"] == "pass")
+    overall = "fail" if n_fail else ("warn" if n_warn else "pass")
+    return {"overall": overall, "n_pass": n_pass, "n_warn": n_warn, "n_fail": n_fail, "checks": checks}
+
+
+def map_contract_aliases(result: Dict, missing_fields: Sequence[str]) -> Dict[str, Any]:
+    """把题面 output_contract 的常见字段名（别名）映射到 result 中的已有内容。"""
+    import re as _re
+    inf = result.get("inference") or {}
+    eff = ((result.get("effect_sizes") or {}).get("primary") or {})
+    ci_wrap = result.get("confidence_intervals") or {}
+    ci = ci_wrap.get("primary") if isinstance(ci_wrap.get("primary"), dict) else {}
+    sa = result.get("analysis_sample") or {}
+    dq = result.get("data_quality") or {}
+    ass = result.get("assumptions") or {}
+    desc = result.get("descriptive") or {}
+
+    def _n_used():
+        if sa.get("n_used") is not None:
+            return sa.get("n_used")
+        for d in desc.values():
+            if isinstance(d, dict) and d.get("n") is not None:
+                return d.get("n")
+        return inf.get("n_used")
+
+    aliases: Dict[str, Any] = {
+        "test": inf.get("test"), "test_used": inf.get("test"), "statistical_test": inf.get("test"),
+        "method": inf.get("test"), "analysis_method": inf.get("test"),
+        "statistic": inf.get("statistic"), "test_statistic": inf.get("statistic"),
+        "p_value": inf.get("p_value"), "p_value_corrected": inf.get("p_value_adjusted"),
+        "pvalue": inf.get("p_value"), "p": inf.get("p_value"),
+        "df": inf.get("df", inf.get("df_within")), "degrees_of_freedom": inf.get("df", inf.get("df_within")),
+        "alpha": inf.get("alpha", 0.05),
+        "effect_size": eff.get("value"), "effect_size_name": eff.get("name"),
+        "effect_size_interpretation": eff.get("interpretation"),
+        "confidence_interval": ({"low": ci.get("low"), "high": ci.get("high"), "alpha": ci.get("alpha")}
+                                if ci.get("low") is not None else None),
+        "ci": ([ci.get("low"), ci.get("high")] if ci.get("low") is not None else None),
+        "ci_95": ([ci.get("low"), ci.get("high")] if ci.get("low") is not None else None),
+        "n": _n_used(), "n_used": _n_used(), "sample_size": _n_used(), "n_total": sa.get("n_total"),
+        "n_excluded": sa.get("n_excluded"),
+        "missing_count": (dq.get("missing") or {}).get("n_missing_cells"),
+        "missing_cells": (dq.get("missing") or {}).get("n_missing_cells"),
+        "duplicates": (dq.get("duplicates") or {}).get("exact_duplicates"),
+        "cleaning_log": result.get("change_log"), "change_log": result.get("change_log"),
+        "normality": ass.get("normality"), "normality_test": ass.get("normality"),
+        "variance_homogeneity": ass.get("variance_homogeneity"),
+        "homogeneity_test": ass.get("variance_homogeneity"),
+        "design": ass.get("design"),
+        "interpretation": result.get("interpretation"), "conclusion": result.get("interpretation"),
+        "summary": result.get("interpretation"),
+        "warnings": result.get("warnings"), "needs_human_review": result.get("needs_human_review"),
+        "evidence": result.get("evidence"), "decision_trace": result.get("decision_trace"),
+        "sensitivity_analysis": result.get("sensitivity_analysis"),
+        "consistency_checks": result.get("consistency_checks"),
+        "analysis_sample": result.get("analysis_sample"),
+        "charts": result.get("charts"), "reproducibility": result.get("reproducibility"),
+        "status": result.get("status"), "case_id": result.get("case_id"),
+    }
+    out: Dict[str, Any] = {}
+    for f in (missing_fields or []):
+        key = _re.sub(r"[^a-z0-9]+", "_", str(f).strip().lower()).strip("_")
+        if key in aliases and aliases[key] is not None:
+            out[f] = aliases[key]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 14. 人类可读报告（Markdown）
+# ---------------------------------------------------------------------------
+
+def render_report_md(result: Dict) -> str:
+    """把 result.json 渲染为可读的 Markdown 报告（方法、结果、解释、限制、证据）。"""
+    r = result or {}
+
+    def _f(x, nd: int = 4) -> str:
+        if x is None:
+            return "—"
+        if isinstance(x, bool):
+            return str(x)
+        try:
+            if isinstance(x, (int, float)):
+                ax = abs(float(x))
+                if ax != 0 and (ax < 1e-4 or ax >= 1e6):
+                    return f"{float(x):.{nd-1}e}"
+                return f"{float(x):.{nd}g}"
+        except Exception:
+            pass
+        return str(x)
+
+    lines: List[str] = []
+    cid = r.get("case_id", "case")
+    lines.append(f"# 统计分析报告：{cid}")
+    lines.append("")
+    lines.append(f"- 状态：`{r.get('status', 'unknown')}`")
+    if r.get("generated_at"):
+        lines.append(f"- 生成时间：{r.get('generated_at')}")
+    inp = r.get("input") or {}
+    if inp.get("data_file") or inp.get("path"):
+        lines.append(f"- 数据文件：`{inp.get('data_file') or inp.get('path')}`")
+    if inp.get("source"):
+        lines.append(f"- 数据源：{inp.get('source')}")
+    if inp.get("table"):
+        lines.append(f"- 数据表：`{inp.get('table')}`")
+    lines.append("")
+    lines.append("## 1. 结论摘要")
+    lines.append("")
+    interp = r.get("interpretation")
+    lines.append(str(interp) if interp else "（见下方结构化结果）")
+    lines.append("")
+
+    lines.append("## 2. 数据质量与清洗")
+    lines.append("")
+    dq = r.get("data_quality") or {}
+    miss = dq.get("missing") or {}
+    dup = dq.get("duplicates") or {}
+    lines.append(f"- 记录数：{miss.get('n_records', '—')}；缺失单元格：{miss.get('n_missing_cells', '—')}")
+    if dup:
+        lines.append(f"- 完全重复行：{dup.get('exact_duplicates', '—')}（额外行 {dup.get('exact_duplicate_rows_extra', '—')}）")
+    sa = r.get("analysis_sample") or {}
+    if sa:
+        lines.append(f"- 分析样本：n_total={sa.get('n_total', '—')}，n_used={sa.get('n_used', '—')}，"
+                     f"n_excluded={sa.get('n_excluded', '—')}")
+    cl = r.get("change_log") or []
+    if cl:
+        lines.append("")
+        lines.append("| step | n_before | n_after | n_removed | 说明 |")
+        lines.append("|-|-|-|-|-|")
+        for c in cl:
+            if not isinstance(c, dict):
+                continue
+            note = c.get("rule") or c.get("action") or c.get("note") or ""
+            lines.append(f"| {c.get('step', '')} | {c.get('n_before', '')} | {c.get('n_after', '')} | "
+                         f"{c.get('n_removed', '')} | {note} |")
+    lines.append("")
+
+    desc = r.get("descriptive") or {}
+    if desc:
+        lines.append("## 3. 描述统计")
+        lines.append("")
+        lines.append("| 变量 | n | 均值 | 标准差 | 中位数 | Q1 | Q3 | 最小值 | 最大值 | 单位 |")
+        lines.append("|-|-|-|-|-|-|-|-|-|-|")
+        for col, d in desc.items():
+            if not isinstance(d, dict):
+                continue
+            lines.append(f"| {col} | {d.get('n', '')} | {_f(d.get('mean'))} | {_f(d.get('std'))} | "
+                         f"{_f(d.get('median'))} | {_f(d.get('q1'))} | {_f(d.get('q3'))} | "
+                         f"{_f(d.get('min'))} | {_f(d.get('max'))} | {d.get('unit', '') or ''} |")
+        lines.append("")
+
+    ass = r.get("assumptions") or {}
+    if ass:
+        lines.append("## 4. 假设检验")
+        lines.append("")
+        design = ass.get("design") or {}
+        if design:
+            lines.append(f"- 设计：type={design.get('type')}；因变量={design.get('target') or design.get('y')}；"
+                         f"分组={design.get('group')}；n_groups={design.get('n_groups')}")
+        norm = ass.get("normality") or {}
+        for name, v in norm.items():
+            if isinstance(v, dict):
+                lines.append(f"- 正态性（{name}）：{v.get('method', '')} p={_f(v.get('p_value'))} → {v.get('conclusion')}")
+        vh = ass.get("variance_homogeneity") or {}
+        for name, v in vh.items():
+            if isinstance(v, dict):
+                lines.append(f"- 方差齐性（{name}）：stat={_f(v.get('statistic'))} p={_f(v.get('p_value'))} → "
+                             f"homogeneous={v.get('homogeneous')}")
+        lines.append("")
+
+    inf = r.get("inference") or {}
+    if inf:
+        lines.append("## 5. 推断结果")
+        lines.append("")
+        lines.append(f"- 检验：{inf.get('test', '—')}")
+        if inf.get("statistic") is not None:
+            lines.append(f"- 统计量：{_f(inf.get('statistic'))}")
+        dfval = inf.get("df", inf.get("df_within"))
+        if dfval is not None:
+            lines.append(f"- 自由度：{_f(dfval)}")
+        if inf.get("p_value") is not None:
+            lines.append(f"- p 值：{_f(inf.get('p_value'))}（α={inf.get('alpha', 0.05)}）→ {inf.get('decision')}")
+        if inf.get("r2") is not None:
+            lines.append(f"- 拟合：R²={_f(inf.get('r2'))}，调整 R²={_f(inf.get('adj_r2'))}，"
+                         f"F={_f(inf.get('f_statistic'))}，p={_f(inf.get('f_p_value'))}")
+        coefs = inf.get("coefficients") or []
+        if coefs:
+            lines.append("")
+            lines.append("| 项 | 系数 | SE | t | p | 95% CI |")
+            lines.append("|-|-|-|-|-|-|")
+            for c in coefs:
+                lines.append(f"| {c.get('term')} | {_f(c.get('coef'))} | {_f(c.get('std_err'))} | "
+                             f"{_f(c.get('t'))} | {_f(c.get('p_value'))} | "
+                             f"[{_f(c.get('ci_low'))}, {_f(c.get('ci_high'))}] |")
+        rt = inf.get("residual_tests") or {}
+        if rt:
+            lines.append("")
+            sh = rt.get("shapiro") or {}
+            lines.append(f"- 残差诊断：Shapiro p={_f(sh.get('p_value'))}（{sh.get('conclusion')}）；"
+                         f"Durbin-Watson={_f(rt.get('durbin_watson'))}；"
+                         f"Breusch-Pagan p={_f((rt.get('breusch_pagan') or {}).get('p_value'))}")
+        vif = inf.get("vif") or []
+        if vif:
+            lines.append("- VIF：" + "，".join(f"{v.get('term')}={_f(v.get('vif'), 3)}" for v in vif))
+        ph = inf.get("posthoc") or {}
+        if ph.get("pairs"):
+            lines.append("")
+            lines.append(f"### 后验比较（{ph.get('method', '')}）")
+            lines.append("")
+            lines.append("| 组对 | 均值差/说明 | 校正后 p | 95% CI | 显著 |")
+            lines.append("|-|-|-|-|-|")
+            for pr in ph.get("pairs", [])[:20]:
+                if isinstance(pr, dict):
+                    pair = pr.get("pair") or f"{pr.get('group1')} vs {pr.get('group2')}"
+                    lines.append(f"| {pair} | {_f(pr.get('mean_diff'))} | {_f(pr.get('p_adjusted'))} | "
+                                 f"[{_f(pr.get('ci_low'))}, {_f(pr.get('ci_high'))}] | {pr.get('reject')} |")
+        lines.append("")
+
+    eff = ((r.get("effect_sizes") or {}).get("primary") or {})
+    ci_wrap = r.get("confidence_intervals") or {}
+    ci = ci_wrap.get("primary") if isinstance(ci_wrap.get("primary"), dict) else {}
+    if eff or ci:
+        lines.append("## 6. 效应量与置信区间")
+        lines.append("")
+        if eff:
+            lines.append(f"- 主效应量：{eff.get('name')} = {_f(eff.get('value'))}"
+                         f"（方向：{eff.get('direction', '—')}；级别：{eff.get('interpretation', '—')}）")
+        if ci:
+            lines.append(f"- 置信区间（{ci.get('target', '')}，α={ci.get('alpha', 0.05)}）："
+                         f"[{_f(ci.get('low'))}, {_f(ci.get('high'))}]")
+            if ci.get("meaning"):
+                lines.append(f"- 解释：{ci.get('meaning')}")
+        lines.append("")
+
+    sens = r.get("sensitivity_analysis") or {}
+    if sens.get("variants"):
+        lines.append("## 7. 敏感性分析")
+        lines.append("")
+        lines.append("| 变体 | n_used | 统计量 | p | 效应量 | 结论 |")
+        lines.append("|-|-|-|-|-|-|")
+        for v in sens.get("variants", []):
+            lines.append(f"| {v.get('name')} | {v.get('n_used', '—')} | {_f(v.get('statistic'))} | "
+                         f"{_f(v.get('p_value'))} | {_f(v.get('effect_value'))} | {v.get('conclusion', '—')} |")
+        lines.append("")
+        lines.append(f"- 稳健性：{'结论对去重/异常值处理稳健' if sens.get('robust') else '结论对去重/异常值处理敏感（需谨慎报告）'}。"
+                     f"{sens.get('note', '')}")
+        lines.append("")
+
+    cc = r.get("consistency_checks") or {}
+    if cc.get("checks"):
+        lines.append("## 8. 一致性自审")
+        lines.append("")
+        lines.append(f"- 总体：{cc.get('overall')}（pass={cc.get('n_pass')}，warn={cc.get('n_warn')}，fail={cc.get('n_fail')}）")
+        lines.append("")
+        lines.append("| 检查项 | 状态 | 说明 |")
+        lines.append("|-|-|-|")
+        for c in cc.get("checks", []):
+            lines.append(f"| {c.get('description')} | {c.get('status')} | {c.get('detail', '')} |")
+        lines.append("")
+
+    ev = r.get("evidence") or []
+    if ev:
+        lines.append("## 9. 证据定位")
+        lines.append("")
+        for e in ev[:40]:
+            if isinstance(e, dict):
+                lines.append(f"- {e.get('claim')}（来源：`{e.get('source')}` → {e.get('location')}）")
+        lines.append("")
+
+    for title, key in [("警告", "warnings"), ("需要人工确认", "needs_human_review"),
+                       ("剩余不确定性", "uncertainty")]:
+        items = r.get(key) or []
+        if items:
+            lines.append(f"## {title}")
+            lines.append("")
+            for it in items:
+                lines.append(f"- {it}")
+            lines.append("")
+
+    repro = r.get("reproducibility") or {}
+    if repro:
+        lines.append("## 可复现性")
+        lines.append("")
+        for k in ("seed", "python", "script_path", "cleaned_data_path", "log_path", "report_path"):
+            if k in repro:
+                lines.append(f"- {k}：{repro.get(k)}")
+        if repro.get("packages"):
+            lines.append("- packages：" + "，".join(f"{k}={v}" for k, v in repro.get("packages", {}).items()))
+        lines.append("")
+    return "\n".join(lines)
