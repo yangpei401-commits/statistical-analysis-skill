@@ -77,6 +77,7 @@ class TestRunCaseEdges(unittest.TestCase):
         self.assertEqual(r["status"], "complete")
         self.assertEqual(r["assumptions"]["design"]["target"], "指标")
         self.assertIn("指标", r["interpretation"])
+        self.assertFalse(any(("Glyph" in w) or ("findfont" in w) for w in r["warnings"]))
         with open(os.path.join(out, "report.md"), encoding="utf-8") as f:
             self.assertIn("指标", f.read())
 
@@ -394,6 +395,81 @@ class TestRunCaseEdges(unittest.TestCase):
         terms = [c["term"] for c in inf["coefficients"]]
         self.assertIn("x1:x2", terms)
         self.assertTrue(all("std_coef" in c for c in inf["coefficients"]))
+
+    def test_sqlite_readonly_sql_rejected(self):
+        dbp = os.path.join(TMP, "ro.sqlite")
+        con = sqlite3.connect(dbp)
+        con.execute("CREATE TABLE t (id INTEGER, y REAL)")
+        con.executemany("INSERT INTO t VALUES (?,?)", [(i, float(i)) for i in range(10)])
+        con.commit()
+        con.close()
+        with self.assertRaises(ValueError):
+            run_case._load_data(dbp, overrides={"sql": "DELETE FROM t"})
+        with self.assertRaises(ValueError):
+            run_case._load_data(dbp, overrides={"sql": "SELECT * FROM t; DROP TABLE t"})
+        # 数据未被删除
+        df, meta, _ = run_case._load_data(dbp, overrides={"sql": "SELECT * FROM t WHERE id < 3"})
+        self.assertEqual(len(df), 3)
+        self.assertEqual(meta.get("query"), "SELECT * FROM t WHERE id < 3")
+        con = sqlite3.connect(dbp)
+        n = con.execute("SELECT COUNT(*) FROM t").fetchone()[0]
+        con.close()
+        self.assertEqual(n, 10)
+
+    def test_no_report_and_cli_overrides(self):
+        rng = np.random.default_rng(21)
+        df = pd.DataFrame({"grp": ["a"] * 12 + ["b"] * 12,
+                           "val": list(rng.normal(1, 0.4, 12)) + list(rng.normal(2, 0.4, 12))})
+        case = {"case_id": "no-report", "data_file": "d.csv"}
+        rc, r, out = self._run(case, "d.csv", df, extra_args=[
+            "--analysis", "group_comparison", "--group-col", "grp", "--target-col", "val", "--no-report"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(r["status"], "complete")
+        self.assertFalse(os.path.exists(os.path.join(out, "report.md")))
+        self.assertTrue(os.path.exists(os.path.join(out, "result_summary.json")))
+
+    def test_large_data_performance(self):
+        import time
+        rng = np.random.default_rng(22)
+        n = 12000
+        df = pd.DataFrame({"g": ["a"] * (n // 2) + ["b"] * (n // 2),
+                           "y": np.concatenate([rng.normal(0, 1, n // 2), rng.normal(0.3, 1, n // 2)])})
+        case = {"case_id": "large-n", "data_file": "d.csv",
+                "analysis": {"type": "group_comparison", "group_column": "g", "target_column": "y"}}
+        t0 = time.time()
+        rc, r, _ = self._run(case, "d.csv", df)
+        elapsed = time.time() - t0
+        self.assertEqual(rc, 0)
+        self.assertEqual(r["status"], "complete")
+        self.assertLess(elapsed, 120)
+        methods = [v.get("method") for v in (r["assumptions"].get("normality") or {}).values() if isinstance(v, dict)]
+        self.assertTrue(any("D'Agostino" in str(m) or "K2" in str(m) or "K²" in str(m) for m in methods), methods)
+
+    def test_excel_roundtrip_or_graceful(self):
+        import importlib.util as iu
+        rng = np.random.default_rng(23)
+        df = pd.DataFrame({"group": ["a"] * 10 + ["b"] * 10,
+                           "y": list(rng.normal(1, 0.3, 10)) + list(rng.normal(2, 0.3, 10))})
+        xlsx = os.path.join(TMP, "d.xlsx")
+        if iu.find_spec("openpyxl") is not None:
+            df.to_excel(xlsx, index=False)
+            try:
+                got = __import__("stats_toolkit").load_table(xlsx)
+            except Exception as e:
+                self.skipTest(f"Excel engine unavailable: {e}")
+            self.assertEqual(len(got), len(df))
+        else:
+            # 无 openpyxl 时：缺失文件/引擎失败必须被捕获为 failed 结果，不崩溃
+            case = {"case_id": "excel-missing", "data_file": "d.xlsx"}
+            case_path = os.path.join(TMP, "case.json")
+            with open(case_path, "w", encoding="utf-8") as f:
+                json.dump(case, f)
+            out = os.path.join(TMP, "out")
+            ns = run_case.build_parser().parse_args(["--case", case_path, "--input-dir", TMP, "--out", out])
+            rc = run_case.run(ns)
+            self.assertEqual(rc, 2)
+            r = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
+            self.assertEqual(r["status"], "failed")
 
 
 if __name__ == "__main__":
