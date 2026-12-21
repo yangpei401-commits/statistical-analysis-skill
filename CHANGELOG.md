@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.0 (2026-12-21)
+
+- **语言自适应**：`run_case.py` 自动识别任务语言（zh/en，`--lang` 可强制），`interpretation`、`report.md`、审计说明随语言切换；新增英文报告渲染 `_render_report_md_en()`（表格、图表理由、自审、证据、复现、限制全英文）；`result.json` 新增 `language`。
+- **`task.md` 解析**：自动读取 `/input/task.md`，解析 `case_id`（`case_id:` 行）与 `output_contract`（JSON 块或行内列表），`contract_check.source` 记录来源（`case.json`/`task.md`）。
+- **任务文本匹配增强**：列名去单位/下划线/同义词/复数/词边界匹配（如 `strength (MPa)`↔`strength`、`cultivar`↔`class`、`glucose`↔`glucose_mg_dl`），过滤 ID 列；新增回归目标（predict/explain 后名词）、相关变量对（between X and Y）、组间比较目标短语、配对/卡方/描述意图识别；≥3 个数值列的相关任务自动两两相关（≤6 对）。
+- **新增分析类型**：
+  - 配对设计（`paired`/`--paired` + `--subject-col`）：按受试者 ID 宽表配对（无 ID 时按组内顺序配对并警告），差值正态 → 配对 t，否则 Wilcoxon 符号秩；d_z / 秩效应量、配对差值 CI、`paired_lines.png`、差值分布图与 3 个敏感性变体。
+  - 卡方/Fisher（`chi_square`）：期望频数检查（2×2 且 <5 用 Fisher）、Cramér's V、OR + 95% CI、`contingency_bar.png`、频数图、去重与 Fisher 对照敏感性。
+  - 仅描述统计（`descriptive`）：数据质量 + 描述统计 + 频数/分布图，不做推断检验；审计按设计豁免效应量/CI/校正等检查。
+- **回归增强**：标准化系数 `std_coef`、HC3 稳健标准误表 `robust_hc3`、Cook 距离/杠杆 `influence`（最大 Cook D、阈值、高影响点数、Top5）、设计矩阵条件数 `condition_number`、交互项 `interactions`（如 `x1*x2` → `x1:x2`）；`run_case.py` 支持 `--interactions`。
+- **自动清洗与单位**：任务文本明确要求去重/说明缺失编码时才自动清洗（写入 `data_quality.task_driven_cleaning`、`change_log`）；从原始 JSON/列名/任务文本推断单位（`_infer_units`），`data_dictionary` 逐列 `unit_confirmed`，`result.json` 新增 `needs_unit_confirmation`。
+- **SQLite 增强**：多表时按任务词汇对表名与列名打分自动选表并警告；SQL 只读校验（仅 SELECT/WITH/PRAGMA，禁止多语句，`PRAGMA query_only=ON`）。
+- **跨分析多重性**：多个子分析含 p 值时输出 `multiplicity_across_analyses`（Holm 校正 p、n_tests、tests 明细）并写入 `uncertainty` 与报告。
+- **自审扩展到 18 项**：新增 `effect_size_range`（r/R²/ω²/η²/ε²/Cramér's V ∈ [0,1]，相关系数/秩双列相关 ∈ [-1,1]）、`regression_ci_consistency`、`posthoc_p_consistent`、`interpretation_present`；描述统计与卡方按设计豁免；卡方检查期望频数假设。
+- **输出增强**：新增精简摘要 `result_summary.json`（主结果/效应量/CI/稳健性/自审/产物）、`input.raw_snapshot_sha256`、`environment.json` 记录 OS/平台/架构/argv/cwd/bootstrap；`reproduce.py` 支持 `--out`/`--check`/`--run-case` 与 Skill 路径回退（`STAT_SKILL_DIR`），`--check` 比对核心数值字段；中文报告新增「8. 图表与选择理由」「10. 跨分析多重性」，重排自审/证据编号。
+- **文档与仓库文件**：`SKILL.md` 压缩为约 12 KB 的最短可执行路径（支持类型表、10 条硬规则、决策表、输出契约、异常速查、命令示例）；`README.md` 重写并新增 `README.en.md`、`requirements.txt`、`.gitignore`、`.github/workflows/tests.yml`；`SUBMISSION.md`、`output-schema.md`、`docs/` 同步 v2.0。
+- **测试与示例**：新增 14 项单元/边界测试（英文报告、描述模式、配对、卡方、多变量相关、`task.md` 契约与 `case_id`、任务驱动去重、SQLite 自动选表、`reproduce.py --check`、HC3/交互项、语言检测、新审计项、回归增强、英文报告渲染），共 42 项；新增 `examples/` 配对与卡方示例（`toy_paired.csv`、`paired_case.json`、`example_paired_result.json`、`toy_chisq.csv`、`chi_square_case.json`、`example_chisq_result.json`）；run_case 自检 21 项、引擎自检 37 项全部通过。
+
 ## 1.4.0 (2026-12-16)
 
 - 输出目录交付物补全：新增清洗前原始快照 `raw_snapshot.csv`、`input.data_sha256` / `data_bytes` / `raw_rows`、`data_dictionary.md`（列名、dtype、非空/缺失、唯一值、角色、单位、范围/高频值、示例值）、`environment.json`、一键复现脚本 `reproduce.py`（以相同参数调用 `run_case.py`）；`reproducibility` 增加 `skill_script/skill_dir/environment_json/data_dictionary_path/raw_snapshot`，`script_path` 指向输出目录内的 `reproduce.py`。
