@@ -10,7 +10,8 @@
     "data_sha256": "114467e6476bc03bd4f7acecaf04a26c5f4ec7adf6f6c42139c7fbe959846ffb",
     "data_bytes": 496,
     "raw_snapshot": "out/raw_snapshot.csv",
-    "raw_rows": 30
+    "raw_rows": 30,
+    "raw_snapshot_sha256": "c7cd8b251cb4f677f7b7888d7039f7005ca513a80a9f424ae546a5d6e71eb1db"
   },
   "data_quality": {
     "missing": {
@@ -155,7 +156,8 @@
       "x": [
         "x1",
         "x2"
-      ]
+      ],
+      "interactions": []
     }
   },
   "inference": {
@@ -170,6 +172,7 @@
     "n_used": 30,
     "n_dropped_missing": 0,
     "dummy_encoded": [],
+    "interaction_terms": [],
     "alpha": 0.05,
     "r2": 0.9879,
     "adj_r2": 0.987,
@@ -184,7 +187,8 @@
         "t": 6.43112,
         "p_value": 6.85e-07,
         "ci_low": 1.616567,
-        "ci_high": 3.131389
+        "ci_high": 3.131389,
+        "std_coef": null
       },
       {
         "term": "x1",
@@ -193,7 +197,8 @@
         "t": 43.505678,
         "p_value": 1.53e-26,
         "ci_low": 1.998414,
-        "ci_high": 2.196244
+        "ci_high": 2.196244,
+        "std_coef": 0.9204
       },
       {
         "term": "x2",
@@ -202,7 +207,8 @@
         "t": -17.057488,
         "p_value": 5.52e-16,
         "ci_low": -1.711491,
-        "ci_high": -1.343954
+        "ci_high": -1.343954,
+        "std_coef": -0.3609
       }
     ],
     "residual_tests": {
@@ -224,6 +230,71 @@
         "note": "H0=同方差；p<alpha 提示异方差，系数 CI 应使用稳健标准误 (HC3)"
       }
     },
+    "robust_hc3": {
+      "coefficients": [
+        {
+          "term": "const",
+          "coef": 2.373978,
+          "std_err": 0.478555,
+          "t": 4.960718,
+          "p_value": 3.38e-05,
+          "ci_low": 1.392064,
+          "ci_high": 3.355892
+        },
+        {
+          "term": "x1",
+          "coef": 2.097329,
+          "std_err": 0.058728,
+          "t": 35.712481,
+          "p_value": 2.89e-24,
+          "ci_low": 1.976829,
+          "ci_high": 2.217829
+        },
+        {
+          "term": "x2",
+          "coef": -1.527723,
+          "std_err": 0.095852,
+          "t": -15.938422,
+          "p_value": 2.94e-15,
+          "ci_low": -1.724394,
+          "ci_high": -1.331051
+        }
+      ],
+      "note": "HC3 异方差稳健标准误；Breusch-Pagan p<alpha 时以本表 CI/p 为准"
+    },
+    "influence": {
+      "cooks_d_max": 0.1903,
+      "cooks_d_threshold": 0.1333,
+      "n_high_cooks": 4,
+      "top": [
+        {
+          "index": "26",
+          "cooks_d": 0.1903,
+          "leverage": 0.1345
+        },
+        {
+          "index": "16",
+          "cooks_d": 0.1478,
+          "leverage": 0.2094
+        },
+        {
+          "index": "20",
+          "cooks_d": 0.1472,
+          "leverage": 0.1485
+        },
+        {
+          "index": "17",
+          "cooks_d": 0.1436,
+          "leverage": 0.1209
+        },
+        {
+          "index": "28",
+          "cooks_d": 0.1226,
+          "leverage": 0.195
+        }
+      ]
+    },
+    "condition_number": 19.28,
     "vif": [
       {
         "term": "x1",
@@ -236,7 +307,7 @@
     ],
     "vif_note": "VIF>10 提示严重共线性，>5 需关注",
     "charts": [
-      "selfcheck-output/regression-run\\regression_diagnostics.png"
+      "selfcheck-output\\regression-run\\regression_diagnostics.png"
     ]
   },
   "effect_sizes": {
@@ -301,7 +372,12 @@
     "report_path": "out/report.md",
     "environment_json": "out/environment.json",
     "data_dictionary_path": "out/data_dictionary.md",
-    "raw_snapshot": "out/raw_snapshot.csv"
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "summary_path": "out/result_summary.json",
+    "bootstrap": {
+      "n_boot": 2000,
+      "seed": 0
+    }
   },
   "evidence": [
     {
@@ -310,9 +386,9 @@
       "location": "全表"
     },
     {
-      "claim": "清洗前原始快照 raw_snapshot.csv（30 行）；源文件 sha256=114467e6476bc03bd4f7acecaf04a26c5f4ec7adf6f6c42139c7fbe959846ffb",
-      "source": "selfcheck-output/regression-run\\raw_snapshot.csv",
-      "location": "raw_snapshot.csv / input.data_sha256"
+      "claim": "清洗前原始快照 raw_snapshot.csv（30 行）；源文件 sha256=114467e6476bc03bd4f7acecaf04a26c5f4ec7adf6f6c42139c7fbe959846ffb，快照 sha256=c7cd8b251cb4f677f7b7888d7039f7005ca513a80a9f424ae546a5d6e71eb1db",
+      "source": "selfcheck-output\\regression-run\\raw_snapshot.csv",
+      "location": "raw_snapshot.csv / input.data_sha256 / input.raw_snapshot_sha256"
     },
     {
       "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 0 个",
@@ -331,7 +407,7 @@
     },
     {
       "claim": "清洗后保存 30 行到 cleaned_data.csv；change_log 共 1 条",
-      "source": "selfcheck-output/regression-run\\cleaned_data.csv",
+      "source": "selfcheck-output\\regression-run\\cleaned_data.csv",
       "location": "cleaned_data.csv / result.json:change_log"
     },
     {
@@ -371,22 +447,22 @@
     },
     {
       "claim": "回归诊断图（残差 vs 拟合、Normal Q-Q）",
-      "source": "selfcheck-output/regression-run\\regression_diagnostics.png",
+      "source": "selfcheck-output\\regression-run\\regression_diagnostics.png",
       "location": "charts"
     },
     {
       "claim": "散点图 y vs x1",
-      "source": "selfcheck-output/regression-run\\regression_scatter.png",
+      "source": "selfcheck-output\\regression-run\\regression_scatter.png",
       "location": "charts"
     },
     {
       "claim": "预测变量/结果相关矩阵",
-      "source": "selfcheck-output/regression-run\\correlation_matrix.png",
+      "source": "selfcheck-output\\regression-run\\correlation_matrix.png",
       "location": "charts"
     },
     {
       "claim": "分布图 y（直方图+KDE）",
-      "source": "selfcheck-output/regression-run\\distribution_y.png",
+      "source": "selfcheck-output\\regression-run\\distribution_y.png",
       "location": "charts"
     }
   ],
@@ -403,6 +479,7 @@
       "n_removed_total": 0
     }
   ],
+  "language": "zh",
   "analysis_sample": {
     "n_total": 30,
     "n_used": 30,
@@ -483,6 +560,7 @@
       "role": "numeric",
       "min": 1.39,
       "max": 9.75,
+      "unit_confirmed": false,
       "sample_values": [
         "6.27",
         "9.15",
@@ -497,6 +575,7 @@
       "role": "numeric",
       "min": 0.13,
       "max": 4.99,
+      "unit_confirmed": false,
       "sample_values": [
         "4.63",
         "2.94",
@@ -511,6 +590,7 @@
       "role": "numeric",
       "min": -2.05,
       "max": 22.62,
+      "unit_confirmed": false,
       "sample_values": [
         "8.09",
         "16.94",
@@ -579,6 +659,11 @@
       "why_this_chart": "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群"
     }
   ],
+  "needs_unit_confirmation": [
+    "x1",
+    "x2",
+    "y"
+  ],
   "decision_trace": [
     "读取数据：submission/examples\\toy_regression.csv（30 行 × 3 列）",
     "清洗步骤：summary()",
@@ -588,17 +673,18 @@
     "敏感性分析：primary: R²=0.9879, p=1.28e-26; drop_exact_duplicates: R²=0.9879, p=1.28e-26; winsorize_y_1.5iqr: R²=0.9879, p=1.28e-26; exclude_y_outliers_1.5iqr: R²=0.9879, p=1.28e-26",
     "[primary] 分析类型：regression"
   ],
-  "generated_at": "2026-12-15T23:36:10.773086+00:00",
+  "generated_at": "2026-12-21T11:04:40.270201+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
-    "n_fields": 8
+    "n_fields": 8,
+    "source": "case.json"
   },
   "contract_alias_filled": [],
   "consistency_checks": {
     "overall": "pass",
-    "n_pass": 11,
+    "n_pass": 14,
     "n_warn": 0,
     "n_fail": 0,
     "checks": [
@@ -685,6 +771,30 @@
         "description": "output_contract 字段齐全",
         "status": "pass",
         "detail": "[]"
+      },
+      {
+        "id": "effect_size_range",
+        "description": "效应量在合理范围内",
+        "status": "pass",
+        "detail": "r_squared=0.9879"
+      },
+      {
+        "id": "regression_ci_consistency",
+        "description": "回归系数落在 CI 内且 p<α 与 CI 不含 0 一致",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "posthoc_p_consistent",
+        "description": "校正后 p 不小于原始 p",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "interpretation_present",
+        "description": "包含结果解读文本",
+        "status": "pass",
+        "detail": ""
       }
     ]
   },
