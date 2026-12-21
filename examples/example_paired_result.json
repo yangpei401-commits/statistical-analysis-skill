@@ -1,0 +1,633 @@
+{
+  "case_id": "example-toy-paired",
+  "status": "complete",
+  "input": {
+    "case": "examples/paired_case.json",
+    "case_found": true,
+    "data_file": "examples/toy_paired.csv",
+    "source": "table",
+    "path": "examples/toy_paired.csv",
+    "data_sha256": "0df494829c198180e6997b0955d56cde7e9d0d67bd38ad73f557cb80e9218976",
+    "data_bytes": 387,
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "raw_rows": 24,
+    "raw_snapshot_sha256": "353ea7c2f10088f27360c50c90e9ec0b455a23cc8f90d0b613385b145a1b16c0"
+  },
+  "data_quality": {
+    "missing": {
+      "n_records": 24,
+      "n_missing_cells": 0,
+      "by_column": {},
+      "rows_with_any_missing": 0,
+      "flags": {
+        "columns_over_30pct": [],
+        "rows_any_missing_pct": 0.0,
+        "rows_all_missing_pct": 0.0,
+        "rows_any_missing_over_50pct": false,
+        "high_missing_warning": false
+      },
+      "numeric_sentinel_candidates": {},
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况"
+    },
+    "duplicates": {
+      "n_before": 24,
+      "exact_duplicates": 0,
+      "exact_duplicate_rows_extra": 0,
+      "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
+    },
+    "outliers": {
+      "score": {
+        "method": "IQR (1.5×IQR)",
+        "n": 1,
+        "pct": 4.17,
+        "lower": 8.004999999999997,
+        "upper": 15.045000000000003
+      }
+    },
+    "change_log": [
+      {
+        "step": "summary",
+        "n_before": 24,
+        "n_after": 24,
+        "n_removed_total": 0
+      }
+    ],
+    "cleaning_rules": [
+      {
+        "issue": "missing",
+        "n_affected": 0,
+        "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+        "action": "record_only",
+        "recorded_in": [
+          "data_quality.missing",
+          "change_log",
+          "analysis_sample"
+        ]
+      },
+      {
+        "issue": "outlier",
+        "n_affected": 1,
+        "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+        "action": "flag_only_report",
+        "recorded_in": [
+          "data_quality.outliers",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      },
+      {
+        "issue": "duplicate",
+        "n_affected": 0,
+        "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+        "action": "report_only",
+        "recorded_in": [
+          "data_quality.duplicates",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      }
+    ]
+  },
+  "descriptive": {
+    "score": {
+      "n": 24,
+      "missing": 0,
+      "unit": null,
+      "mean": 11.309167,
+      "std": 1.518079,
+      "median": 11.39,
+      "q1": 10.645,
+      "q3": 12.405,
+      "iqr": 1.76,
+      "min": 7.98,
+      "max": 13.85,
+      "skewness": -0.449562,
+      "kurtosis": -0.002201
+    }
+  },
+  "assumptions": {
+    "design": {
+      "type": "group_comparison",
+      "group": "condition",
+      "target": "score",
+      "pairing": "paired",
+      "subject": "subject",
+      "n_groups": 2,
+      "n_pairs": 12,
+      "outcome_type": "continuous"
+    },
+    "normality": {
+      "difference": {
+        "n": 12,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.959796,
+        "p_value": 0.780913,
+        "skewness": -0.2309,
+        "kurtosis": -0.1744
+      },
+      "post": {
+        "n": 12,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.888997,
+        "p_value": 0.114385,
+        "skewness": -1.324,
+        "kurtosis": 2.9672
+      },
+      "pre": {
+        "n": 12,
+        "alpha": 0.05,
+        "conclusion": "normal",
+        "method": "Shapiro-Wilk",
+        "statistic": 0.975268,
+        "p_value": 0.957465,
+        "skewness": -0.4548,
+        "kurtosis": 0.5839
+      }
+    }
+  },
+  "inference": {
+    "test": "paired t",
+    "statistic": 6.756786,
+    "p_value": 3.13e-05,
+    "df": 11,
+    "alpha": 0.05,
+    "decision": "reject_H0",
+    "mean_diff": 1.41,
+    "diff_normality": "normal"
+  },
+  "effect_sizes": {
+    "primary": {
+      "name": "cohens_dz",
+      "value": 1.9505,
+      "direction": "post minus pre",
+      "ci_low": null,
+      "ci_high": null,
+      "interpretation": "large"
+    },
+    "all": {
+      "cohens_dz": 1.9505
+    }
+  },
+  "confidence_intervals": {
+    "primary": {
+      "target": "paired mean difference (post - pre)",
+      "alpha": 0.05,
+      "low": 0.9507,
+      "high": 1.8693,
+      "meaning": "该区间是参数估计的 95% 置信区间：重复抽样下约 95% 的此类区间会包含真实参数；它不是个体取值范围。"
+    },
+    "all": {
+      "mean": 1.41,
+      "ci_low": 0.9507,
+      "ci_high": 1.8693,
+      "alpha": 0.05,
+      "group_mean_ci": {
+        "post": {
+          "mean": 12.014167,
+          "ci_low": 11.08057,
+          "ci_high": 12.947763,
+          "alpha": 0.05
+        },
+        "pre": {
+          "mean": 10.604167,
+          "ci_low": 9.806745,
+          "ci_high": 11.401588,
+          "alpha": 0.05
+        }
+      }
+    }
+  },
+  "interpretation": "At alpha=0.05, the comparison of 2 groups (post, pre) on 'score' showed a statistically significant difference (paired t, p=3.13e-05; cohens_dz=1.9505, magnitude: large). Practical significance should be judged against a field-specific minimal important difference; a non-significant result does not prove no difference.",
+  "charts": [
+    "paired_lines.png",
+    "distribution_diff_score.png"
+  ],
+  "reproducibility": {
+    "python": "3.12.14",
+    "seed": 0,
+    "packages": {
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "statsmodels": "0.15.0",
+      "matplotlib": "3.11.2",
+      "seaborn": "0.13.2"
+    },
+    "missing_packages": [],
+    "script_path": "out/reproduce.py",
+    "skill_script": "references/run_case.py",
+    "skill_dir": "references",
+    "cleaned_data_path": "out/cleaned_data.csv",
+    "log_path": "out/run.log",
+    "report_path": "out/report.md",
+    "environment_json": "out/environment.json",
+    "data_dictionary_path": "out/data_dictionary.md",
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "summary_path": "out/result_summary.json",
+    "bootstrap": {
+      "n_boot": 2000,
+      "seed": 0
+    }
+  },
+  "evidence": [
+    {
+      "claim": "读取数据 24 行 × 3 列；列：subject, condition, score",
+      "source": "submission/examples\\toy_paired.csv",
+      "location": "全表"
+    },
+    {
+      "claim": "清洗前原始快照 raw_snapshot.csv（24 行）；源文件 sha256=0df494829c198180e6997b0955d56cde7e9d0d67bd38ad73f557cb80e9218976，快照 sha256=353ea7c2f10088f27360c50c90e9ec0b455a23cc8f90d0b613385b145a1b16c0",
+      "source": "selfcheck-output\\paired-example-run\\raw_snapshot.csv",
+      "location": "raw_snapshot.csv / input.data_sha256 / input.raw_snapshot_sha256"
+    },
+    {
+      "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 1 个",
+      "source": "submission/examples\\toy_paired.csv",
+      "location": "data_quality.outliers / outlier_summary"
+    },
+    {
+      "claim": "缺失单元格 0 个；含缺失行 0 行",
+      "source": "submission/examples\\toy_paired.csv",
+      "location": "detect_missing"
+    },
+    {
+      "claim": "完全重复 0 行（涉及），涉及重复多余行 0",
+      "source": "submission/examples\\toy_paired.csv",
+      "location": "detect_duplicates"
+    },
+    {
+      "claim": "清洗后保存 24 行到 cleaned_data.csv；change_log 共 1 条",
+      "source": "selfcheck-output\\paired-example-run\\cleaned_data.csv",
+      "location": "cleaned_data.csv / result.json:change_log"
+    },
+    {
+      "claim": "每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度",
+      "source": "result.json",
+      "location": "descriptive"
+    },
+    {
+      "claim": "配对样本 n_pairs=12，n_total=24",
+      "source": "result.json",
+      "location": "analysis_sample"
+    },
+    {
+      "claim": "差值正态性 Shapiro-Wilk p=0.7809 (normal)",
+      "source": "result.json",
+      "location": "assumptions.normality.difference"
+    },
+    {
+      "claim": "配对连线图（每线为一个配对单元）",
+      "source": "selfcheck-output\\paired-example-run\\paired_lines.png",
+      "location": "charts"
+    },
+    {
+      "claim": "配对差值分布图（直方图+KDE）",
+      "source": "selfcheck-output\\paired-example-run\\distribution_diff_score.png",
+      "location": "charts"
+    },
+    {
+      "claim": "paired t: statistic=6.756786, p=3.13e-05",
+      "source": "result.json",
+      "location": "inference"
+    }
+  ],
+  "uncertainty": [],
+  "warnings": [],
+  "needs_human_review": [],
+  "change_log": [
+    {
+      "step": "summary",
+      "n_before": 24,
+      "n_after": 24,
+      "n_removed_total": 0
+    }
+  ],
+  "language": "en",
+  "analysis_sample": {
+    "n_total": 24,
+    "n_used": 24,
+    "n_excluded": 0,
+    "reasons": {
+      "missing_or_incomplete_pairs": 0
+    },
+    "n_pairs": 12,
+    "by_group": {
+      "post": 12,
+      "pre": 12
+    }
+  },
+  "sensitivity_analysis": {
+    "variants": [
+      {
+        "name": "primary",
+        "definition": "主分析口径（全部完整配对）",
+        "n_used": 24,
+        "statistic": 6.756786,
+        "p_value": 3.13e-05,
+        "effect_name": "cohens_dz",
+        "effect_value": 1.9505,
+        "significant": true
+      },
+      {
+        "name": "drop_exact_duplicate_pairs",
+        "definition": "删除完全相同的配对后重算",
+        "n_used": 24,
+        "statistic": 6.756786,
+        "p_value": 3.13e-05,
+        "effect_name": "cohens_dz",
+        "effect_value": 1.9505,
+        "significant": true
+      },
+      {
+        "name": "winsorize_diff_1.5iqr",
+        "definition": "配对差值 1.5×IQR 缩尾后重算",
+        "n_used": 24,
+        "statistic": 6.756786,
+        "p_value": 3.13e-05,
+        "effect_name": "cohens_dz",
+        "effect_value": 1.9505,
+        "significant": true
+      },
+      {
+        "name": "exclude_diff_outliers_1.5iqr",
+        "definition": "剔除差值 1.5×IQR 外配对后重算",
+        "n_used": 24,
+        "statistic": 6.756786,
+        "p_value": 3.13e-05,
+        "effect_name": "cohens_dz",
+        "effect_value": 1.9505,
+        "significant": true
+      }
+    ],
+    "robust": true,
+    "effect_range": [
+      1.9505,
+      1.9505
+    ],
+    "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。"
+  },
+  "data_dictionary": {
+    "subject": {
+      "dtype": "str",
+      "n_non_null": 24,
+      "n_missing": 0,
+      "n_unique": 12,
+      "role": "categorical",
+      "top_values": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S10"
+      ],
+      "unit_confirmed": false,
+      "sample_values": [
+        "S01",
+        "S02",
+        "S03"
+      ]
+    },
+    "condition": {
+      "dtype": "str",
+      "n_non_null": 24,
+      "n_missing": 0,
+      "n_unique": 2,
+      "role": "categorical",
+      "top_values": [
+        "pre",
+        "post"
+      ],
+      "unit_confirmed": false,
+      "sample_values": [
+        "pre",
+        "pre",
+        "pre"
+      ]
+    },
+    "score": {
+      "dtype": "float64",
+      "n_non_null": 24,
+      "n_missing": 0,
+      "n_unique": 24,
+      "role": "numeric",
+      "min": 7.98,
+      "max": 13.85,
+      "unit_confirmed": false,
+      "sample_values": [
+        "12.0",
+        "9.59",
+        "9.54"
+      ]
+    }
+  },
+  "cleaning_rules": [
+    {
+      "issue": "missing",
+      "n_affected": 0,
+      "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+      "action": "record_only",
+      "recorded_in": [
+        "data_quality.missing",
+        "change_log",
+        "analysis_sample"
+      ]
+    },
+    {
+      "issue": "outlier",
+      "n_affected": 1,
+      "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+      "action": "flag_only_report",
+      "recorded_in": [
+        "data_quality.outliers",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    },
+    {
+      "issue": "duplicate",
+      "n_affected": 0,
+      "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+      "action": "report_only",
+      "recorded_in": [
+        "data_quality.duplicates",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    }
+  ],
+  "charts_detail": [
+    {
+      "file": "paired_lines.png",
+      "chart_type": "figure",
+      "purpose": "辅助展示",
+      "why_this_chart": ""
+    },
+    {
+      "file": "distribution_diff_score.png",
+      "chart_type": "histogram + KDE",
+      "purpose": "展示连续变量的分布形态、偏态/多峰",
+      "why_this_chart": "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群"
+    }
+  ],
+  "needs_unit_confirmation": [
+    "score"
+  ],
+  "decision_trace": [
+    "读取数据：submission/examples\\toy_paired.csv（24 行 × 3 列）",
+    "异常值（IQR 1.5×IQR，仅标记）：1 个",
+    "清洗步骤：summary()",
+    "配对样本：n_total=24，完整配对 12 对（n_used=24 行）",
+    "[primary] 分析类型：group_comparison",
+    "output_contract 别名/关键词映射：confidence_interval, effect_size, n_pairs, p_value, statistical_test_used"
+  ],
+  "generated_at": "2026-12-21T11:04:44.359555+00:00",
+  "statistical_test_used": "paired t",
+  "effect_size": 1.9505,
+  "p_value": 3.13e-05,
+  "confidence_interval": {
+    "low": 0.9507,
+    "high": 1.8693,
+    "alpha": 0.05
+  },
+  "n_pairs": 12,
+  "contract_check": {
+    "checked": true,
+    "present": true,
+    "missing": [],
+    "n_fields": 7,
+    "source": "case.json"
+  },
+  "contract_alias_filled": [
+    "confidence_interval",
+    "effect_size",
+    "n_pairs",
+    "p_value",
+    "statistical_test_used"
+  ],
+  "consistency_checks": {
+    "overall": "pass",
+    "n_pass": 15,
+    "n_warn": 0,
+    "n_fail": 0,
+    "checks": [
+      {
+        "id": "case_id_present",
+        "description": "结果包含 case_id",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "json_finite",
+        "description": "JSON 中无 NaN/Infinity",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_reported",
+        "description": "报告了所选检验方法",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "effect_size_reported",
+        "description": "报告主效应量（含方向/解释）",
+        "status": "pass",
+        "detail": "cohens_dz=1.9505"
+      },
+      {
+        "id": "confidence_interval_reported",
+        "description": "报告关键估计的置信区间",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "p_ci_consistency",
+        "description": "p<α 与 (1-α) CI 不含 0 一致",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "multiple_comparison_correction",
+        "description": "多组比较做了多重比较校正",
+        "status": "na",
+        "detail": "非多组比较"
+      },
+      {
+        "id": "assumptions_checked",
+        "description": "参数检验前报告正态性/方差齐性检验",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_design_match",
+        "description": "检验方法与组数匹配",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sample_accounting",
+        "description": "样本量核算：n_used + n_excluded = n_total",
+        "status": "pass",
+        "detail": "n_total=24, n_used=24, n_excluded=0"
+      },
+      {
+        "id": "cleaning_logged",
+        "description": "缺失/重复/异常检测与清洗留有记录",
+        "status": "pass",
+        "detail": "change_log_entries=1"
+      },
+      {
+        "id": "change_log_accounting",
+        "description": "change_log 汇总账目（n_before - n_after = n_removed_total）",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sensitivity_checked",
+        "description": "对去重/异常值处理做了敏感性分析",
+        "status": "pass",
+        "detail": "robust=True"
+      },
+      {
+        "id": "contract_fields",
+        "description": "output_contract 字段齐全",
+        "status": "pass",
+        "detail": "[]"
+      },
+      {
+        "id": "effect_size_range",
+        "description": "效应量在合理范围内",
+        "status": "pass",
+        "detail": "cohens_dz=1.9505"
+      },
+      {
+        "id": "regression_ci_consistency",
+        "description": "回归系数落在 CI 内且 p<α 与 CI 不含 0 一致",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "posthoc_p_consistent",
+        "description": "校正后 p 不小于原始 p",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "interpretation_present",
+        "description": "包含结果解读文本",
+        "status": "pass",
+        "detail": ""
+      }
+    ]
+  },
+  "_note": "示意输出：由 references/run_case.py 在合成配对玩具数据 (examples/toy_paired.csv) 上生成，非正式案例结果"
+}
