@@ -471,6 +471,66 @@ class TestRunCaseEdges(unittest.TestCase):
             r = json.load(open(os.path.join(out, "result.json"), encoding="utf-8"))
             self.assertEqual(r["status"], "failed")
 
+    def test_multi_intent_task(self):
+        rng = np.random.default_rng(24)
+        species = ["setosa"] * 18 + ["versicolor"] * 18 + ["virginica"] * 18
+        shift = {"setosa": 0.0, "versicolor": 2.0, "virginica": 4.0}
+        pl = np.array([shift[sp] + rng.normal(0, 0.3) for sp in species])
+        pw = 0.4 * pl + rng.normal(0, 0.2, len(species))
+        df = pd.DataFrame({"petal_length_cm": pl.round(2), "petal_width_cm": pw.round(2), "species": species})
+        case = {"case_id": "multi-intent", "data_file": "d.csv",
+                "task": "Describe the data. Compare petal length across species. "
+                        "Examine the relationship between petal length and petal width."}
+        rc, r, _ = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        self.assertEqual(r["status"], "complete")
+        self.assertEqual(r["assumptions"]["design"]["type"], "group_comparison")
+        self.assertEqual(r["assumptions"]["design"]["target"], "petal_length_cm")
+        subs = r.get("subanalyses", [])
+        self.assertEqual([s["type"] for s in subs], ["group_comparison", "correlation"])
+        self.assertEqual(r["multiplicity_across_analyses"]["n_tests"], 2)
+
+    def test_numeric_group_not_target(self):
+        rng = np.random.default_rng(25)
+        cult = [1, 2, 3] * 12
+        alcohol = np.concatenate([rng.normal(13, 0.5, 12), rng.normal(12, 0.5, 12), rng.normal(13.5, 0.5, 12)])
+        df = pd.DataFrame({"cultivar": cult, "alcohol": alcohol.round(2)})
+        case = {"case_id": "numeric-group", "data_file": "d.csv",
+                "task": "Compare alcohol content across the three cultivars, checking normality and "
+                        "homogeneity of variance. Report effect size and confidence intervals."}
+        rc, r, _ = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        self.assertEqual(r["status"], "complete")
+        self.assertEqual(r["assumptions"]["design"]["group"], "cultivar")
+        self.assertEqual(r["assumptions"]["design"]["target"], "alcohol")
+        self.assertNotIn("subanalyses", r)
+
+    def test_regression_contract_aliases_and_parenthesized_predictors(self):
+        rng = np.random.default_rng(26)
+        n = 60
+        x1 = rng.normal(size=n); x2 = rng.normal(size=n); age = rng.uniform(3, 90, n)
+        y = 5 + 2 * x1 - x2 + 0.05 * age + rng.normal(0, 0.5, n)
+        df = pd.DataFrame({"x1": x1, "x2": x2, "age": age, "age_days": age, "y": y})
+        case = {"case_id": "reg-contract", "data_file": "d.csv",
+                "task": "Build a regression predicting y from (x1, x2, age_days). "
+                        "Report coefficients, R2 and rmse.",
+                "output_contract": {"case_id": None, "test_statistic": None, "p_value": None,
+                                    "rmse": None, "r2": None, "coefficients": None,
+                                    "interpretation": None}}
+        rc, r, _ = self._run(case, "d.csv", df)
+        self.assertEqual(rc, 0)
+        self.assertEqual(r["status"], "complete")
+        inf = r["inference"]
+        preds = [c for c in inf["predictors"] if c != "const"]
+        self.assertEqual(set(preds), {"x1", "x2", "age_days"})
+        self.assertNotIn("age", preds)
+        self.assertTrue(r["contract_check"]["present"], r["contract_check"])
+        self.assertEqual(r["test_statistic"], inf["f_statistic"])
+        self.assertEqual(r["p_value"], inf["f_p_value"])
+        self.assertEqual(r["rmse"], inf["rmse"])
+        self.assertIsNotNone(inf.get("rmse"))
+        self.assertIsNotNone(inf.get("aic"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
