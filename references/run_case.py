@@ -155,9 +155,14 @@ def _parse_case_id_from_text(text: str):
     return m.group(1) if m else None
 
 
-def _normalize_text(s) -> str:
+def _normalize_text(s, keep_parens: bool = False) -> str:
     s = str(s or "").lower()
-    s = re.sub(r"[\(\[（【].*?[\)\]）】]", " ", s)
+    if keep_parens:
+        # 任务文本：括号内常是列名清单/单位，保留内容（如 "predicting strength from (cement, slag, age_days)"）
+        s = re.sub(r"[\(\[（【\)\]）】]", " ", s)
+    else:
+        # 列名：去掉括号内单位，如 "strength (MPa)" → "strength"
+        s = re.sub(r"[\(\[（【].*?[\)\]）】]", " ", s)
     s = re.sub(r"[_\-/\\]+", " ", s)
     s = re.sub(r"[^0-9a-z\u4e00-\u9fff%]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
@@ -165,7 +170,7 @@ def _normalize_text(s) -> str:
 
 def _column_mentions(text, cols) -> list:
     """在任务文本中匹配列名：规范化（去括号/单位/下划线）、同义词、词边界、英文复数与中文别名。"""
-    nt = _normalize_text(text)
+    nt = _normalize_text(text, keep_parens=True)
     low = str(text or "").lower()
     out: list[str] = []
     for c in cols:
@@ -190,6 +195,19 @@ def _column_mentions(text, cols) -> list:
                 hit = True
         if hit:
             out.append(c)
+    # 短列名被更长列名覆盖时去重（如同时命中 age 与 age_days，而文本实际写的是 age_days）
+    if len(out) > 1:
+        toks = {c: _normalize_text(c).split() for c in out}
+        filtered = []
+        for c in out:
+            tc = toks.get(c, [])
+            covered = any(
+                c2 != c and len(toks.get(c2, [])) > len(tc) and toks[c2][:len(tc)] == tc
+                and re.search(r"(?<![0-9a-z])" + re.escape(_normalize_text(c2)) + r"s?(?![0-9a-z])", nt)
+                for c2 in out)
+            if not covered:
+                filtered.append(c)
+        out = filtered
     return out
 
 
@@ -1004,6 +1022,13 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
         res["needs_review"].append("未能自动识别分析类型/分组列/结果变量；已输出描述统计，请人工指定 --group-col/--target-col")
         res["trace"].append("仅完成描述统计（分析目标未识别）")
         res["inference"] = {"test": "none", "reason": "group/target column not identified"}
+        return res
+
+    if str(group_col) == str(target_col):
+        res["status"] = "partial"
+        res["needs_review"].append("分组列与结果变量相同（--group-col 与 --target-col 需为不同列）")
+        res["trace"].append("分析配置错误：group == target")
+        res["inference"] = {"test": "none", "reason": "group column equals target column"}
         return res
 
     if spec.get("paired") or str(spec.get("design") or "").lower() in ("paired", "repeated", "repeated_measures"):
@@ -1853,6 +1878,26 @@ def _spec_from_cfg(cfg: dict) -> dict:
     return spec
 
 
+def _parse_task_intents(text: str, df: pd.DataFrame) -> list[dict]:
+    """把任务文本切成句子/条目，逐句解析分析意图（用于多问题任务：如先描述、再比较、再相关）。"""
+    t = str(text or "")
+    parts = [p.strip() for p in re.split(r"[\.;。；\n]+", t) if p and p.strip()]
+    intents: list[dict] = []
+    seen = set()
+    for part in parts:
+        h = _parse_task_hints(part, df)
+        typ = h.get("type")
+        if not typ or typ == "descriptive":
+            continue
+        key = (typ, h.get("group"), h.get("target"), h.get("x"), h.get("y"), h.get("paired"))
+        if key in seen:
+            continue
+        seen.add(key)
+        h["_text"] = part
+        intents.append(h)
+    return intents
+
+
 def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame, task_text: str | None = None) -> tuple[list, bool]:
     raw = raw or {}
     specs: list[dict] = []
@@ -1899,13 +1944,48 @@ def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame, task_text: str
     if task_text:
         hints = _parse_task_hints(task_text, df)
         multi_done = False
+        # 多问题任务（如"描述 + 组间比较 + 相关"同时出现）：逐句解析意图，生成多个子分析
+        explicit_cfg = bool(raw.get("analyses") or raw.get("analysis") or args.analysis)
+        if (not explicit_cfg and not s0.get("analysis_type") and not s0.get("target") and not s0.get("y")
+                and not args.group_col and not args.target_col and not args.y_col and not args.x_col):
+            intents = _parse_task_intents(task_text, df)
+            intent_specs: list[dict] = []
+            for h in intents:
+                typ = h.get("type")
+                if typ == "group_comparison" and h.get("group") and h.get("target"):
+                    intent_specs.append({"analysis_type": "group_comparison", "group": h["group"],
+                                         "target": h["target"], "paired": h.get("paired"),
+                                         "subject": h.get("subject"),
+                                         "label": f"group_{_safe_name(h['target'])}", "_from_task_text": True})
+                elif typ == "correlation" and h.get("x") and h.get("y"):
+                    intent_specs.append({"analysis_type": "correlation", "x": h["x"], "y": h["y"],
+                                         "label": f"corr_{_safe_name(h['x'])}_vs_{_safe_name(h['y'])}",
+                                         "_from_task_text": True})
+                elif typ == "regression" and h.get("y"):
+                    xs = h.get("x_cols") or [c for c in df.columns
+                                             if c != h["y"] and pd.api.types.is_numeric_dtype(df[c])
+                                             and not pd.api.types.is_bool_dtype(df[c])
+                                             and not _looks_like_id(df, c)]
+                    intent_specs.append({"analysis_type": "regression", "y": h["y"], "x_cols": list(xs),
+                                         "label": f"reg_{_safe_name(h['y'])}", "_from_task_text": True})
+                elif typ == "chi_square" and h.get("group") and h.get("target"):
+                    intent_specs.append({"analysis_type": "chi_square", "group": h["group"],
+                                         "target": h["target"],
+                                         "label": f"chisq_{_safe_name(h['group'])}_x_{_safe_name(h['target'])}",
+                                         "_from_task_text": True})
+            if len(intent_specs) >= 2:
+                specs = intent_specs
+                s0 = specs[0]
+                text_inferred = True
+                multi_done = True
         # 组间比较且任务文本提到多个数值列、未指定 target：逐列各做一个分析（最多 6 个）
-        if (hints.get("type") == "group_comparison" and not s0.get("target") and not args.target_col
-                and not s0.get("analysis_type") and not hints.get("paired")):
+        if (not multi_done and hints.get("type") == "group_comparison" and not s0.get("target")
+                and not args.target_col and not s0.get("analysis_type") and not hints.get("paired")):
+            gcol = s0.get("group") or hints.get("group")
             mn = [c for c in hints.get("mentioned", [])
                   if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
-                  and not pd.api.types.is_bool_dtype(df[c]) and not _looks_like_id(df, c)]
-            gcol = s0.get("group") or hints.get("group")
+                  and not pd.api.types.is_bool_dtype(df[c]) and not _looks_like_id(df, c)
+                  and c != gcol and df[c].nunique(dropna=True) > 8]
             if len(mn) >= 2 and gcol:
                 specs = [{"analysis_type": "group_comparison", "group": gcol, "target": t,
                           "label": f"target_{_safe_name(t)}", "_from_task_text": True} for t in mn[:6]]
@@ -1913,7 +1993,7 @@ def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame, task_text: str
                 text_inferred = True
                 multi_done = True
         # 相关分析且任务文本提到 >=3 个数值列（未指定 x/y）：对数值列做两两相关（最多 6 对）
-        if (hints.get("type") == "correlation" and len(hints.get("mentioned", [])) >= 3
+        if (not multi_done and hints.get("type") == "correlation" and len(hints.get("mentioned", [])) >= 3
                 and not s0.get("x") and not s0.get("y") and not args.x_col and not args.y_col
                 and not s0.get("analysis_type")):
             mn = [c for c in hints.get("mentioned", [])
