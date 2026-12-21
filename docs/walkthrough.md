@@ -86,6 +86,7 @@ python references/run_case.py --case case.json --sql "SELECT * FROM measurements
 顶层 `assumptions/inference/effect_sizes/...` 保留第一个分析；全部子分析写入 `subanalyses`
 （每个含 id/type/inference/effect_sizes/sensitivity_analysis 等），图表文件名带 `<id>_` 前缀；
 ≥2 个有 p 值的子分析时输出 `multiplicity_across_analyses`（Holm 校正 p）。
+任务文本为多问题描述（如"Describe the data. Compare petal length across species. Examine the relationship between petal length and petal width."）且未给 `analysis` 字段时，`_parse_task_intents()` 按句拆出「组间比较 + 相关」两个子分析并合并；括号内的列名清单（如 `predicting y from (x1, x2, age_days)`）会被识别为预测变量。
 
 ## 走查 E：配对设计（`paired_case.json` + `toy_paired.csv`）
 
