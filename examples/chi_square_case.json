@@ -1,0 +1,19 @@
+{
+  "_note": "示意输入：合成 2×2 列联表数据（control/treatment × yes/no），仅用于说明卡方/Fisher 流程，非正式案例数据",
+  "case_id": "example-toy-chisq",
+  "data_file": "toy_chisq.csv",
+  "task": "Is outcome associated with group? Report the test, effect size and interpretation.",
+  "analysis": {
+    "type": "chi_square",
+    "group_column": "group",
+    "target_column": "outcome"
+  },
+  "output_contract": {
+    "case_id": "example-toy-chisq",
+    "statistical_test_used": null,
+    "effect_size": null,
+    "p_value": null,
+    "odds_ratio": null,
+    "interpretation": null
+  }
+}
