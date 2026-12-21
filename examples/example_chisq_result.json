@@ -397,7 +397,7 @@
     "[primary] 分析类型：chi_square",
     "output_contract 别名/关键词映射：effect_size, odds_ratio, p_value, statistical_test_used"
   ],
-  "generated_at": "2026-12-21T11:04:47.897442+00:00",
+  "generated_at": "2026-12-21T11:27:03.183936+00:00",
   "statistical_test_used": "chi-square test of independence",
   "effect_size": 0.351,
   "p_value": 0.001693,
