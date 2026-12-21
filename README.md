@@ -18,7 +18,7 @@
 | `examples/` | 合成玩具数据 + 示意输出（**非正式案例结果**）：分组比较、回归、SQLite、配对、卡方 |
 | `docs/` | `statistical-methods.md`、`pitfalls.md`（20 条常见误用）、`data-dictionary-template.md`、`report-template.md`、`walkthrough.md` |
 | `benchmark/` | `compare_baseline.py` + `example_comparison.md`：误用基线 vs Skill 流程对照演示（示意，非官方评分） |
-| `tests/` | `test_stats_toolkit.py` + `test_run_case_edges.py`（共 46 项，自包含合成数据） |
+| `tests/` | `test_stats_toolkit.py` + `test_run_case_edges.py`（共 49 项，自包含合成数据） |
 | `requirements.txt` / `.gitignore` / `.github/workflows/tests.yml` | 依赖清单 / Git 忽略规则 / GitHub Actions 自动测试（公开仓库镜像为 `ci/tests.yml`，内容相同；用 `git push` 时 `.github/workflows/tests.yml` 直接生效） |
 | `GITHUB_URL.txt` / `CHANGELOG.md` / `LICENSE` | 仓库链接 / 版本记录 / MIT 许可 |
 
@@ -61,7 +61,7 @@ python references/run_case.py --case examples/chi_square_case.json --out out/
 python benchmark/compare_baseline.py        # 误用基线 vs Skill 流程对照演示
 ```
 
-测试：`python -m unittest discover -s tests -v`（46 项）。
+测试：`python -m unittest discover -s tests -v`（49 项）。
 
 ## 支持的分析类型
 
