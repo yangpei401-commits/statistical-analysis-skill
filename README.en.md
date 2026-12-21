@@ -43,7 +43,7 @@ python references/run_case.py --case examples/paired_case.json --out out/
 python references/run_case.py --case examples/chi_square_case.json --out out/
 ```
 
-Run tests: `python -m unittest discover -s tests -v` (46 tests, synthetic data only). CI: `.github/workflows/tests.yml` (identical mirror at `ci/tests.yml` in the public repo; it activates when pushed with git).
+Run tests: `python -m unittest discover -s tests -v` (49 tests, synthetic data only). CI: `.github/workflows/tests.yml` (identical mirror at `ci/tests.yml` in the public repo; it activates when pushed with git).
 
 ## Outputs (`/app/output`)
 
