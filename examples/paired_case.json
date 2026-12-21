@@ -1,0 +1,22 @@
+{
+  "_note": "示意输入：合成配对数据（12 名受试者 × pre/post），仅用于说明配对分析流程，非正式案例数据",
+  "case_id": "example-toy-paired",
+  "data_file": "toy_paired.csv",
+  "task": "Compare score before and after the intervention for the same subjects (paired design).",
+  "analysis": {
+    "type": "group_comparison",
+    "group_column": "condition",
+    "target_column": "score",
+    "paired": true,
+    "subject_column": "subject"
+  },
+  "output_contract": {
+    "case_id": "example-toy-paired",
+    "statistical_test_used": null,
+    "effect_size": null,
+    "p_value": null,
+    "confidence_interval": null,
+    "n_pairs": null,
+    "interpretation": null
+  }
+}
