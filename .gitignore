@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+tests/_tmp_edges/
+output/
+out/
+selfcheck-output/
+*.log
+.DS_Store
