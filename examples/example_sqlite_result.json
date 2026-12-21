@@ -46,7 +46,8 @@
     "data_sha256": "482f1e88aca66928f57df18ad728d3d076cff8127fd88d2ef1aa948e8d4badd6",
     "data_bytes": 8192,
     "raw_snapshot": "out/raw_snapshot.csv",
-    "raw_rows": 37
+    "raw_rows": 37,
+    "raw_snapshot_sha256": "6044441e069d0e9dc51a42fd49a5270d6fbed80030ce25c8683904c81a5579a4"
   },
   "data_quality": {
     "missing": {
@@ -154,7 +155,7 @@
     "biomarker_ng_ml": {
       "n": 36,
       "missing": 1,
-      "unit": null,
+      "unit": "ng/mL",
       "mean": 15.833333,
       "std": 2.644131,
       "median": 15.85,
@@ -329,7 +330,7 @@
     },
     "note": "组均值 95% CI；两两差异的区间估计见 inference.posthoc（Tukey CI）"
   },
-  "interpretation": "在 α=0.05 下，变量 'biomarker_ng_ml' 在 3 组（control, high_dose, low_dose）比较结果显示组间差异有统计学意义（one-way ANOVA, p=2.92e-19；omega_squared=0.918062（95% CI [0.8924, 0.9517]），效应量级别：large）。是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。",
+  "interpretation": "At alpha=0.05, the comparison of 3 groups (control, high_dose, low_dose) on 'biomarker_ng_ml' showed a statistically significant difference (one-way ANOVA, p=2.92e-19; omega_squared=0.918062 (95% CI [0.8924, 0.9517]), magnitude: large). Practical significance should be judged against a field-specific minimal important difference; a non-significant result does not prove no difference.",
   "charts": [
     "group_comparison.png",
     "group_counts.png",
@@ -355,7 +356,12 @@
     "report_path": "out/report.md",
     "environment_json": "out/environment.json",
     "data_dictionary_path": "out/data_dictionary.md",
-    "raw_snapshot": "out/raw_snapshot.csv"
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "summary_path": "out/result_summary.json",
+    "bootstrap": {
+      "n_boot": 2000,
+      "seed": 0
+    }
   },
   "evidence": [
     {
@@ -369,9 +375,9 @@
       "location": "PRAGMA table_info + sqlite_master"
     },
     {
-      "claim": "清洗前原始快照 raw_snapshot.csv（37 行）；源文件 sha256=482f1e88aca66928f57df18ad728d3d076cff8127fd88d2ef1aa948e8d4badd6",
+      "claim": "清洗前原始快照 raw_snapshot.csv（37 行）；源文件 sha256=482f1e88aca66928f57df18ad728d3d076cff8127fd88d2ef1aa948e8d4badd6，快照 sha256=6044441e069d0e9dc51a42fd49a5270d6fbed80030ce25c8683904c81a5579a4",
       "source": "selfcheck-output/sqlite-example-run\\raw_snapshot.csv",
-      "location": "raw_snapshot.csv / input.data_sha256"
+      "location": "raw_snapshot.csv / input.data_sha256 / input.raw_snapshot_sha256"
     },
     {
       "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 0 个",
@@ -455,6 +461,7 @@
       "n_removed_total": 0
     }
   ],
+  "language": "en",
   "analysis_sample": {
     "n_total": 37,
     "n_used": 36,
@@ -530,6 +537,7 @@
       "role": "numeric",
       "min": 1.0,
       "max": 37.0,
+      "unit_confirmed": false,
       "sample_values": [
         "1",
         "2",
@@ -547,6 +555,7 @@
         "control",
         "low_dose"
       ],
+      "unit_confirmed": false,
       "sample_values": [
         "control",
         "control",
@@ -561,6 +570,8 @@
       "role": "numeric",
       "min": 11.6,
       "max": 20.2,
+      "unit": "ng/mL",
+      "unit_confirmed": true,
       "sample_values": [
         "12.1",
         "13.4",
@@ -576,6 +587,7 @@
       "top_values": [
         "ng/mL"
       ],
+      "unit_confirmed": false,
       "sample_values": [
         "ng/mL",
         "ng/mL",
@@ -638,11 +650,15 @@
       "why_this_chart": "描述统计仅看均值/标准差不够，直方图+KDE 直接检查分布形态与离群"
     }
   ],
+  "needs_unit_confirmation": [
+    "id"
+  ],
   "decision_trace": [
     "读取数据：selfcheck-output\\toy.sqlite（37 行 × 4 列）",
     "SQLite 表 'measurements' 列结构见 input.schema",
     "SQLite 语句：SELECT * FROM \"measurements\"",
     "清洗步骤：summary()",
+    "单位推断：biomarker_ng_ml=ng/mL",
     "检测到单位列 'unit'，取值：ng/mL",
     "分析样本：n_total=37 → n_used=36（排除 1）；各组 n={'control': 12, 'high_dose': 13, 'low_dose': 11}",
     "假设检验：正态性 ['normal', 'normal', 'normal']；方差齐性 Levene=True",
@@ -650,17 +666,18 @@
     "敏感性分析：primary: n=36, p=2.92e-19; drop_exact_duplicates: n=34, p=1.05e-17; winsorize_target_1.5iqr: n=36, p=2.92e-19; exclude_outliers_1.5iqr: n=36, p=2.92e-19",
     "[primary] 分析类型：group_comparison"
   ],
-  "generated_at": "2026-12-15T23:36:16.003758+00:00",
+  "generated_at": "2026-12-21T11:04:54.245584+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
     "missing": [],
-    "n_fields": 7
+    "n_fields": 7,
+    "source": "case.json"
   },
   "contract_alias_filled": [],
   "consistency_checks": {
     "overall": "pass",
-    "n_pass": 13,
+    "n_pass": 16,
     "n_warn": 0,
     "n_fail": 0,
     "checks": [
@@ -747,6 +764,30 @@
         "description": "output_contract 字段齐全",
         "status": "pass",
         "detail": "[]"
+      },
+      {
+        "id": "effect_size_range",
+        "description": "效应量在合理范围内",
+        "status": "pass",
+        "detail": "omega_squared=0.918062"
+      },
+      {
+        "id": "regression_ci_consistency",
+        "description": "回归系数落在 CI 内且 p<α 与 CI 不含 0 一致",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "posthoc_p_consistent",
+        "description": "校正后 p 不小于原始 p",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "interpretation_present",
+        "description": "包含结果解读文本",
+        "status": "pass",
+        "detail": ""
       }
     ]
   },
