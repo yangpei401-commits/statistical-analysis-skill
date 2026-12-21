@@ -27,15 +27,16 @@
 
 - 同一列是否混用多个单位（如 μg/mL 与 mg/L）？如是，先统一换算并记录 `change_log`。
 - 是否存在单位列（`unit`/`units`）？`run_case.py` 会检测并在 `decision_trace` 记录其取值。
+- `run_case.py` 会从原始 JSON 的 `units`、列名括号（如 `strength (MPa)`）与任务文本推断单位，写入 `data_dictionary[col].unit` 与 `unit_confirmed`；推断不出的数值列列入 `result.json.needs_unit_confirmation`，不硬算。
 - 数值列的 `-999/-9999/999/9999/99999` 是否为缺失编码？确认后通过
-  `--numeric-sentinels -999` 显式转换。
+  `--numeric-sentinels -999` 显式转换；任务文本明确说明缺失编码时 `run_case.py` 会自动转换并记账（`data_quality.task_driven_cleaning`）。
 - 百分比是否统一为 0–1 还是 0–100？在 dictionary 中写明口径。
 
 ## 缺失与重复约定
 
 | 情形 | 约定 | 记录位置 |
 |-|-|-|
-| 缺失编码 | 字符串缺失词自动归一为 NaN；数值哨兵需显式确认 | `data_quality.missing` |
-| 重复行 | 无样本 ID 时不自动删除，仅报告；有 ID 时用 `--drop-duplicates-keys` | `change_log` |
+| 缺失编码 | 字符串缺失词自动归一为 NaN；数值哨兵需显式确认，或任务文本明确要求时自动转换 | `data_quality.missing` / `task_driven_cleaning` |
+| 重复行 | 无样本 ID 时不自动删除，仅报告；有 ID 时用 `--drop-duplicates-keys`；任务明确要求去重时自动删除（`drop_exact_duplicates`）并记账 | `change_log` |
 | 异常值 | 默认只标记；处理需显式 `--outlier-action` | `change_log` |
 | 插补 | 需显式 `--impute`，并写入 `change_log`；主结果另给敏感性分析 | `change_log` / `sensitivity_analysis` |
