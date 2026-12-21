@@ -214,13 +214,13 @@ class TestStatsToolkit(unittest.TestCase):
         md = st.render_report_md(res)
         for sec in ("# 统计分析报告：demo", "## 1. 结论摘要", "## 2. 数据质量与清洗", "## 3. 描述统计",
                     "## 4. 假设检验", "## 5. 推断结果", "## 6. 效应量与置信区间", "## 7. 敏感性分析",
-                    "## 8. 一致性自审", "## 9. 证据定位", "## 警告", "## 需要人工确认"):
+                    "## 9. 一致性自审", "## 11. 证据定位", "## 警告", "## 需要人工确认"):
             self.assertIn(sec, md)
         self.assertIn("Welch t", md)
         self.assertIn("cohens_d", md)
         self.assertIn("参数估计区间", md)
         self.assertIn("敏感性分析", md)
-        self.assertIn("## 9. 证据定位", md)
+        self.assertIn("## 11. 证据定位", md)
 
     def test_data_dictionary_and_outlier_summary(self):
         rng = np.random.default_rng(21)
@@ -266,6 +266,75 @@ class TestStatsToolkit(unittest.TestCase):
         self.assertEqual(mapped["practical_interpretation"], "差异显著")
         self.assertEqual(mapped["sample_size"], 18)
         self.assertNotIn("zzz_unmappable_metric", mapped)
+
+    def test_detect_language(self):
+        self.assertEqual(st.detect_language("Compare groups and report p values."), "en")
+        self.assertEqual(st.detect_language("比较三组之间的差异并报告 p 值"), "zh")
+        self.assertEqual(st.detect_language(""), "zh")
+
+    def test_audit_new_checks(self):
+        base = {"case_id": "c", "status": "complete",
+                "assumptions": {"design": {"type": "descriptive"},
+                                "expected_frequencies": {"min_expected": 5}},
+                "inference": {"test": "descriptive statistics (no inferential test)"},
+                "effect_sizes": {}, "confidence_intervals": {}, "data_quality": {},
+                "change_log": [], "analysis_sample": {"n_total": 10, "n_used": 10, "n_excluded": 0},
+                "contract_check": {"checked": False, "missing": []},
+                "interpretation": "summary text"}
+        a = st.audit_result(base)
+        self.assertNotEqual(a["overall"], "fail")
+        bad_eff = dict(base)
+        bad_eff["assumptions"] = {"design": {"type": "group_comparison", "n_groups": 3}}
+        bad_eff["inference"] = {"test": "one-way ANOVA", "p_value": 0.01, "alpha": 0.05,
+                                "posthoc": {"method": "Tukey HSD", "pairs": [{"group1": "a", "group2": "b",
+                                                                               "p_raw": 0.4, "p_adjusted": 0.2}]}}
+        bad_eff["effect_sizes"] = {"primary": {"name": "omega_squared", "value": 1.4}}
+        a2 = st.audit_result(bad_eff)
+        ids = {c["id"]: c["status"] for c in a2["checks"]}
+        self.assertEqual(ids.get("effect_size_range"), "fail")
+        self.assertEqual(ids.get("posthoc_p_consistent"), "warn")
+
+    def test_regression_enhancements(self):
+        rng = np.random.default_rng(31)
+        n = 80
+        x1 = rng.normal(size=n); x2 = rng.normal(size=n)
+        y = 1 + 2 * x1 - x2 + 0.5 * x1 * x2 + rng.normal(0, 0.3, n)
+        df = pd.DataFrame({"x1": x1, "x2": x2, "y": y})
+        inf = st.linear_regression(df, "y", ["x1", "x2"], interactions=["x1*x2"])
+        self.assertIn("robust_hc3", inf)
+        self.assertEqual(inf["interaction_terms"], ["x1:x2"])
+        self.assertGreater(inf["condition_number"], 1)
+        self.assertIn("cooks_d_max", inf["influence"])
+        self.assertTrue(all("std_coef" in c for c in inf["coefficients"]))
+        terms = [c["term"] for c in inf["coefficients"]]
+        self.assertIn("x1:x2", terms)
+        hc3_terms = [c["term"] for c in inf["robust_hc3"]["coefficients"]]
+        self.assertEqual(hc3_terms, terms)
+
+    def test_render_report_md_en(self):
+        res = {"case_id": "en-demo", "status": "complete", "language": "en",
+               "interpretation": "At alpha=0.05 the difference is significant.",
+               "inference": {"test": "Welch t", "statistic": 2.0, "df": 18, "p_value": 0.03,
+                             "decision": "significant", "alpha": 0.05},
+               "effect_sizes": {"primary": {"name": "cohens_d", "value": 0.7, "direction": "a minus b",
+                                            "interpretation": "medium"}},
+               "confidence_intervals": {"primary": {"target": "mean diff", "alpha": 0.05, "low": 0.1, "high": 1.2}},
+               "assumptions": {"design": {"type": "group_comparison", "target": "y", "group": "g", "n_groups": 2}},
+               "data_quality": {"missing": {"n_records": 10, "n_missing_cells": 0},
+                                "duplicates": {"exact_duplicates": 0}},
+               "charts_detail": [{"file": "a.png", "chart_type": "bar", "purpose": "counts", "why_this_chart": "balance"}],
+               "consistency_checks": {"overall": "pass", "n_pass": 1, "n_warn": 0, "n_fail": 0,
+                                      "checks": [{"id": "test_reported", "description": "x", "status": "pass"}]},
+               "evidence": [{"claim": "p=0.03", "source": "result.json", "location": "inference"}],
+               "reproducibility": {"seed": 0, "python": "3.12", "script_path": "out/reproduce.py"},
+               "warnings": ["w"]}
+        md = st.render_report_md(res)
+        for sec in ("# Statistical Analysis Report: en-demo", "## 1. Executive summary",
+                    "## 5. Inferential results", "## 9. Charts and rationale",
+                    "## 10. Consistency self-audit", "## 11. Evidence", "## Warnings",
+                    "## Reproducibility"):
+            self.assertIn(sec, md)
+        self.assertIn("test reported", md)
 
     def test_plot_functions(self):
         rng = np.random.default_rng(9)
