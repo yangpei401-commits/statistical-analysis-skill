@@ -1,0 +1,535 @@
+{
+  "case_id": "example-toy-chisq",
+  "status": "complete",
+  "input": {
+    "case": "examples/chi_square_case.json",
+    "case_found": true,
+    "data_file": "examples/toy_chisq.csv",
+    "source": "table",
+    "path": "examples/toy_chisq.csv",
+    "data_sha256": "d34b92d70ca00a3e7747b2c99a0446c6d392a3f3bbb36088cb33ee23584f65e1",
+    "data_bytes": 1092,
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "raw_rows": 80,
+    "raw_snapshot_sha256": "857bdda18bfdc58082fb8fdadeda8a748e3b64f2e99a88f5065fee6fc18e28e4"
+  },
+  "data_quality": {
+    "missing": {
+      "n_records": 80,
+      "n_missing_cells": 0,
+      "by_column": {},
+      "rows_with_any_missing": 0,
+      "flags": {
+        "columns_over_30pct": [],
+        "rows_any_missing_pct": 0.0,
+        "rows_all_missing_pct": 0.0,
+        "rows_any_missing_over_50pct": false,
+        "high_missing_warning": false
+      },
+      "numeric_sentinel_candidates": {},
+      "note": "numeric_sentinel_candidates 是疑似缺失编码，需结合数据字典确认后 通过 clean_table(numeric_sentinels=[...]) 显式转换为缺失；flags 标记单列缺失 >30% 或含缺失行 >50% 的高缺失情况"
+    },
+    "duplicates": {
+      "n_before": 80,
+      "exact_duplicates": 80,
+      "exact_duplicate_rows_extra": 76,
+      "note": "exact_duplicates 为 involved 行数；extra 为去重时会删掉的行数；无样本ID时请先确认是否为重复录入"
+    },
+    "outliers": {},
+    "change_log": [
+      {
+        "step": "duplicates_reported_not_removed",
+        "exact_duplicates_involved": 80,
+        "note": "未删除；无样本ID时重复可能是独立观测，需人工确认后再决定"
+      },
+      {
+        "step": "summary",
+        "n_before": 80,
+        "n_after": 80,
+        "n_removed_total": 0
+      }
+    ],
+    "cleaning_rules": [
+      {
+        "issue": "missing",
+        "n_affected": 0,
+        "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+        "action": "record_only",
+        "recorded_in": [
+          "data_quality.missing",
+          "change_log",
+          "analysis_sample"
+        ]
+      },
+      {
+        "issue": "outlier",
+        "n_affected": 0,
+        "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+        "action": "flag_only_report",
+        "recorded_in": [
+          "data_quality.outliers",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      },
+      {
+        "issue": "duplicate",
+        "n_affected": 80,
+        "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+        "action": "report_only",
+        "recorded_in": [
+          "data_quality.duplicates",
+          "change_log",
+          "sensitivity_analysis"
+        ]
+      }
+    ]
+  },
+  "descriptive": {},
+  "assumptions": {
+    "design": {
+      "type": "chi_square",
+      "row_var": "group",
+      "col_var": "outcome",
+      "n_levels_row": 2,
+      "n_levels_col": 2,
+      "n_total": 80,
+      "n_used": 80,
+      "outcome_type": "categorical"
+    },
+    "expected_frequencies": {
+      "min_expected": 18.5,
+      "expected_lt5_count": 0,
+      "rule": "卡方近似要求期望频数<5 的格子比例不高；2×2 表期望频数<5 时用 Fisher 精确检验"
+    }
+  },
+  "inference": {
+    "test": "chi-square test of independence",
+    "statistic": 9.855437,
+    "df": 1,
+    "p_value": 0.001693,
+    "alpha": 0.05,
+    "decision": "reject_H0",
+    "cramers_v": 0.351,
+    "min_expected": 18.5,
+    "expected_lt5_count": 0,
+    "odds_ratio": 4.7898
+  },
+  "effect_sizes": {
+    "primary": {
+      "name": "cramers_v",
+      "value": 0.351,
+      "direction": "association between group and outcome",
+      "ci_low": null,
+      "ci_high": null,
+      "interpretation": "medium"
+    },
+    "all": {
+      "cramers_v": 0.351,
+      "chi_square": 9.855437,
+      "dof": 1,
+      "min_expected": 18.5,
+      "odds_ratio": 4.7898
+    }
+  },
+  "confidence_intervals": {
+    "all": {
+      "alpha": 0.05,
+      "note": "卡方检验/Cramér's V 不报告与 0 可比的参数区间",
+      "odds_ratio": {
+        "odds_ratio": 4.7898,
+        "ci_low": 1.7213,
+        "ci_high": 14.1885,
+        "level": 0.95
+      }
+    },
+    "meaning": "分类-分类关联的效应量为 Cramér's V（0 无关联，1 完全关联）"
+  },
+  "interpretation": "At alpha=0.05, the association between group and outcome was statistically significant (chi-square=9.855437, df=1, p=0.001693; Cramer's V=0.351; min expected count=18.5). Association is not causation.",
+  "charts": [
+    "contingency_bar.png",
+    "group_counts.png"
+  ],
+  "reproducibility": {
+    "python": "3.12.14",
+    "seed": 0,
+    "packages": {
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "pandas": "3.1.2",
+      "statsmodels": "0.15.0",
+      "matplotlib": "3.11.2",
+      "seaborn": "0.13.2"
+    },
+    "missing_packages": [],
+    "script_path": "out/reproduce.py",
+    "skill_script": "references/run_case.py",
+    "skill_dir": "references",
+    "cleaned_data_path": "out/cleaned_data.csv",
+    "log_path": "out/run.log",
+    "report_path": "out/report.md",
+    "environment_json": "out/environment.json",
+    "data_dictionary_path": "out/data_dictionary.md",
+    "raw_snapshot": "out/raw_snapshot.csv",
+    "summary_path": "out/result_summary.json",
+    "bootstrap": {
+      "n_boot": 2000,
+      "seed": 0
+    }
+  },
+  "evidence": [
+    {
+      "claim": "读取数据 80 行 × 2 列；列：group, outcome",
+      "source": "submission/examples\\toy_chisq.csv",
+      "location": "全表"
+    },
+    {
+      "claim": "清洗前原始快照 raw_snapshot.csv（80 行）；源文件 sha256=d34b92d70ca00a3e7747b2c99a0446c6d392a3f3bbb36088cb33ee23584f65e1，快照 sha256=857bdda18bfdc58082fb8fdadeda8a748e3b64f2e99a88f5065fee6fc18e28e4",
+      "source": "selfcheck-output\\chisq-example-run\\raw_snapshot.csv",
+      "location": "raw_snapshot.csv / input.data_sha256 / input.raw_snapshot_sha256"
+    },
+    {
+      "claim": "异常值识别（IQR 1.5×IQR，仅标记）：共 0 个",
+      "source": "submission/examples\\toy_chisq.csv",
+      "location": "data_quality.outliers / outlier_summary"
+    },
+    {
+      "claim": "缺失单元格 0 个；含缺失行 0 行",
+      "source": "submission/examples\\toy_chisq.csv",
+      "location": "detect_missing"
+    },
+    {
+      "claim": "完全重复 80 行（涉及），涉及重复多余行 76",
+      "source": "submission/examples\\toy_chisq.csv",
+      "location": "detect_duplicates"
+    },
+    {
+      "claim": "清洗后保存 80 行到 cleaned_data.csv；change_log 共 2 条",
+      "source": "selfcheck-output\\chisq-example-run\\cleaned_data.csv",
+      "location": "cleaned_data.csv / result.json:change_log"
+    },
+    {
+      "claim": "每个数值变量的 n/均值/标准差/中位数/分位/偏度/峰度",
+      "source": "result.json",
+      "location": "descriptive"
+    },
+    {
+      "claim": "列联表样本 n_used=80（n_total=80）",
+      "source": "result.json",
+      "location": "analysis_sample"
+    },
+    {
+      "claim": "chi-square: statistic=9.855437, p=0.001693；Cramér's V=0.351",
+      "source": "result.json",
+      "location": "inference"
+    },
+    {
+      "claim": "列联表堆叠条形图",
+      "source": "selfcheck-output\\chisq-example-run\\contingency_bar.png",
+      "location": "charts"
+    },
+    {
+      "claim": "分类频数图",
+      "source": "selfcheck-output\\chisq-example-run\\group_counts.png",
+      "location": "charts"
+    }
+  ],
+  "uncertainty": [],
+  "warnings": [
+    "存在完全重复行；无样本 ID 时可能是合法独立观测，未自动删除"
+  ],
+  "needs_human_review": [
+    "完全重复行是否为重复录入"
+  ],
+  "change_log": [
+    {
+      "step": "duplicates_reported_not_removed",
+      "exact_duplicates_involved": 80,
+      "note": "未删除；无样本ID时重复可能是独立观测，需人工确认后再决定"
+    },
+    {
+      "step": "summary",
+      "n_before": 80,
+      "n_after": 80,
+      "n_removed_total": 0
+    }
+  ],
+  "language": "en",
+  "analysis_sample": {
+    "n_total": 80,
+    "n_used": 80,
+    "n_excluded": 0,
+    "reasons": {
+      "missing_row_or_col": 0
+    }
+  },
+  "sensitivity_analysis": {
+    "variants": [
+      {
+        "name": "primary",
+        "definition": "主分析口径（默认清洗策略）",
+        "n_used": 80,
+        "statistic": 9.855437,
+        "p_value": 0.001693,
+        "effect_name": "cramers_v",
+        "effect_value": 0.351,
+        "significant": true
+      },
+      {
+        "name": "drop_exact_duplicates",
+        "definition": "删除完全重复行后重算卡方",
+        "n_used": 4,
+        "statistic": 0.0,
+        "p_value": 1.0,
+        "effect_name": "cramers_v",
+        "effect_value": 0.0,
+        "significant": false
+      },
+      {
+        "name": "fisher_reference",
+        "definition": "2×2 表用 Fisher 精确检验作对照",
+        "n_used": 80,
+        "statistic": null,
+        "p_value": 0.001524,
+        "effect_name": "odds_ratio",
+        "effect_value": 4.8961,
+        "significant": true
+      }
+    ],
+    "robust": false,
+    "effect_range": [
+      0.0,
+      4.8961
+    ],
+    "note": "变体用于检验结论对常见数据处置（去重/缩尾/剔除极端值）的敏感性；主分析口径以 primary 为准。"
+  },
+  "data_dictionary": {
+    "group": {
+      "dtype": "str",
+      "n_non_null": 80,
+      "n_missing": 0,
+      "n_unique": 2,
+      "role": "categorical",
+      "top_values": [
+        "control",
+        "treatment"
+      ],
+      "unit_confirmed": false,
+      "sample_values": [
+        "control",
+        "control",
+        "control"
+      ]
+    },
+    "outcome": {
+      "dtype": "str",
+      "n_non_null": 80,
+      "n_missing": 0,
+      "n_unique": 2,
+      "role": "categorical",
+      "top_values": [
+        "no",
+        "yes"
+      ],
+      "unit_confirmed": false,
+      "sample_values": [
+        "no",
+        "no",
+        "yes"
+      ]
+    }
+  },
+  "cleaning_rules": [
+    {
+      "issue": "missing",
+      "n_affected": 0,
+      "policy": "字符串缺失词归一为 NaN；数值哨兵（-999/999 等）仅在显式 --numeric-sentinels 时转换；分析按列表删除并计入 analysis_sample；不静默插补（--impute 才插补并记账）",
+      "action": "record_only",
+      "recorded_in": [
+        "data_quality.missing",
+        "change_log",
+        "analysis_sample"
+      ]
+    },
+    {
+      "issue": "outlier",
+      "n_affected": 0,
+      "policy": "IQR/MAD 识别，默认只标记不修改；--outlier-columns + --outlier-action 可指定 winsorize/drop/keep",
+      "action": "flag_only_report",
+      "recorded_in": [
+        "data_quality.outliers",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    },
+    {
+      "issue": "duplicate",
+      "n_affected": 80,
+      "policy": "完全重复行默认只报告（无样本 ID 时可能是合法独立观测）；--drop-exact-duplicates 或 --drop-duplicates-keys 显式去重；敏感性分析对比去重后结果",
+      "action": "report_only",
+      "recorded_in": [
+        "data_quality.duplicates",
+        "change_log",
+        "sensitivity_analysis"
+      ]
+    }
+  ],
+  "charts_detail": [
+    {
+      "file": "contingency_bar.png",
+      "chart_type": "figure",
+      "purpose": "辅助展示",
+      "why_this_chart": ""
+    },
+    {
+      "file": "group_counts.png",
+      "chart_type": "bar chart",
+      "purpose": "各组样本量",
+      "why_this_chart": "检查分组是否均衡、是否有极小样本组（影响检验稳定性）"
+    }
+  ],
+  "needs_unit_confirmation": [],
+  "decision_trace": [
+    "读取数据：submission/examples\\toy_chisq.csv（80 行 × 2 列）",
+    "清洗步骤：duplicates_reported_not_removed(); summary()",
+    "分析样本：n_total=80 → n_used=80（列表删缺失）",
+    "分类关联：group × outcome（2×2），方法=chi-square，Cramér's V=0.351",
+    "[primary] 分析类型：chi_square",
+    "output_contract 别名/关键词映射：effect_size, odds_ratio, p_value, statistical_test_used"
+  ],
+  "generated_at": "2026-12-21T11:04:47.897442+00:00",
+  "statistical_test_used": "chi-square test of independence",
+  "effect_size": 0.351,
+  "p_value": 0.001693,
+  "odds_ratio": 4.7898,
+  "contract_check": {
+    "checked": true,
+    "present": true,
+    "missing": [],
+    "n_fields": 6,
+    "source": "case.json"
+  },
+  "contract_alias_filled": [
+    "effect_size",
+    "odds_ratio",
+    "p_value",
+    "statistical_test_used"
+  ],
+  "consistency_checks": {
+    "overall": "pass",
+    "n_pass": 14,
+    "n_warn": 0,
+    "n_fail": 0,
+    "checks": [
+      {
+        "id": "case_id_present",
+        "description": "结果包含 case_id",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "json_finite",
+        "description": "JSON 中无 NaN/Infinity",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "test_reported",
+        "description": "报告了所选检验方法",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "effect_size_reported",
+        "description": "报告主效应量（含方向/解释）",
+        "status": "pass",
+        "detail": "cramers_v=0.351"
+      },
+      {
+        "id": "confidence_interval_reported",
+        "description": "报告关键估计的置信区间",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "p_ci_consistency",
+        "description": "p<α 与 (1-α) CI 不含 0 一致",
+        "status": "na",
+        "detail": "描述性分析/卡方/OR 不使用与 0 可比的均值差区间"
+      },
+      {
+        "id": "multiple_comparison_correction",
+        "description": "多组比较做了多重比较校正",
+        "status": "na",
+        "detail": "描述性分析/卡方不适用"
+      },
+      {
+        "id": "assumptions_checked",
+        "description": "参数检验前报告正态性/方差齐性检验",
+        "status": "pass",
+        "detail": "已报告期望频数"
+      },
+      {
+        "id": "test_design_match",
+        "description": "检验方法与组数匹配",
+        "status": "pass",
+        "detail": "row_levels=2, col_levels=2"
+      },
+      {
+        "id": "sample_accounting",
+        "description": "样本量核算：n_used + n_excluded = n_total",
+        "status": "pass",
+        "detail": "n_total=80, n_used=80, n_excluded=0"
+      },
+      {
+        "id": "cleaning_logged",
+        "description": "缺失/重复/异常检测与清洗留有记录",
+        "status": "pass",
+        "detail": "change_log_entries=2"
+      },
+      {
+        "id": "change_log_accounting",
+        "description": "change_log 汇总账目（n_before - n_after = n_removed_total）",
+        "status": "pass",
+        "detail": ""
+      },
+      {
+        "id": "sensitivity_checked",
+        "description": "对去重/异常值处理做了敏感性分析",
+        "status": "pass",
+        "detail": "robust=False"
+      },
+      {
+        "id": "contract_fields",
+        "description": "output_contract 字段齐全",
+        "status": "pass",
+        "detail": "[]"
+      },
+      {
+        "id": "effect_size_range",
+        "description": "效应量在合理范围内",
+        "status": "pass",
+        "detail": "cramers_v=0.351"
+      },
+      {
+        "id": "regression_ci_consistency",
+        "description": "回归系数落在 CI 内且 p<α 与 CI 不含 0 一致",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "posthoc_p_consistent",
+        "description": "校正后 p 不小于原始 p",
+        "status": "na",
+        "detail": ""
+      },
+      {
+        "id": "interpretation_present",
+        "description": "包含结果解读文本",
+        "status": "pass",
+        "detail": ""
+      }
+    ]
+  },
+  "_note": "示意输出：由 references/run_case.py 在合成 2×2 列联表玩具数据 (examples/toy_chisq.csv) 上生成，非正式案例结果"
+}
