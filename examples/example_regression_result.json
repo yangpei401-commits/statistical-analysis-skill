@@ -230,6 +230,11 @@
         "note": "H0=同方差；p<alpha 提示异方差，系数 CI 应使用稳健标准误 (HC3)"
       }
     },
+    "rmse": 0.6537,
+    "mae": 0.5141,
+    "residual_std_error": 0.6891,
+    "aic": 65.63,
+    "bic": 69.83,
     "robust_hc3": {
       "coefficients": [
         {
@@ -673,7 +678,7 @@
     "敏感性分析：primary: R²=0.9879, p=1.28e-26; drop_exact_duplicates: R²=0.9879, p=1.28e-26; winsorize_y_1.5iqr: R²=0.9879, p=1.28e-26; exclude_y_outliers_1.5iqr: R²=0.9879, p=1.28e-26",
     "[primary] 分析类型：regression"
   ],
-  "generated_at": "2026-12-21T11:04:40.270201+00:00",
+  "generated_at": "2026-12-21T11:26:50.635033+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
