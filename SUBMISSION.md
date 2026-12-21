@@ -37,7 +37,7 @@
 - `examples/` —— 最小调用示例：分组比较（`toy_groups.csv`、`example_case.json`、`example_result.json`）、回归（`toy_regression.csv`、`regression_case.json`、`example_regression_result.json`）、SQLite（`make_sqlite_example.py`、`sqlite_case.json`、`example_sqlite_result.json`）、配对（`toy_paired.csv`、`paired_case.json`、`example_paired_result.json`）、卡方（`toy_chisq.csv`、`chi_square_case.json`、`example_chisq_result.json`）；全部标明"示意，非正式案例结果"。
 - `docs/` —— `statistical-methods.md`（方法与假设口径）、`pitfalls.md`（20 条常见统计误用速查）、`data-dictionary-template.md`、`report-template.md`、`walkthrough.md`。
 - `benchmark/compare_baseline.py` + `example_comparison.md` —— 同一合成数据上"常见误用基线 vs Skill 流程"对照演示（示意，非官方评分）。
-- `tests/test_stats_toolkit.py` + `tests/test_run_case_edges.py` —— 自包含单元测试与边界场景测试（仅合成数据，共 42 项）。
+- `tests/test_stats_toolkit.py` + `tests/test_run_case_edges.py` —— 自包含单元测试与边界场景测试（仅合成数据，共 46 项）。
 - `README.md`（中文）/ `README.en.md`（英文快速上手）/ `requirements.txt` / `CHANGELOG.md` / `LICENSE` / `.gitignore` / `.github/workflows/tests.yml`（GitHub Actions 自动跑测试）。
 
 **关键流程**（详见 SKILL.md）：
@@ -92,7 +92,7 @@
 | 任务文本里的契约/去重/缺失编码被忽略 | 自动读 `/input/task.md`：解析 `case_id` 与 `output_contract`（`contract_check.source`）；任务明确要求去重/缺失编码时才自动清洗并写入 `data_quality.task_driven_cleaning`、`change_log` |
 | 多表 SQLite 选错表、单位不明 | 按任务词汇给表/列打分自动选表并警告；`--table/--sql`（只读校验）；列名去单位/别名匹配；推断单位并列出 `needs_unit_confirmation` |
 
-**自检证据**（本地核验，非正式案例答案）：在公开 UCI 数据上跑通完整流程——Iris 三组 ANOVA F=47.4, p<0.001, ω²=0.38（大效应），Tukey 后验全部显著；Wine 三组 ANOVA F=135.1, ω²=0.60；Concrete 多元回归 R²≈0.62、年龄系数 95% CI≈[0.104, 0.125]，与已知基准一致；合成脏数据（缺失/数值哨兵 -999/异常/重复）上，`detect_missing` 报数值哨兵候选与高缺失阈值标记、`detect_outliers` 对含缺失列不报错、`clean_table` 默认只标记/报告并完整写入 `change_log`；零方差输入下效应量返回 null 而不产生 NaN JSON；新增审计单元检验（构造"3 组用 t 检验、无多重校正、p 与 CI 矛盾、含 NaN、效应量越界、后验 p 变小"的结果 → `audit_result` 判定 fail/warn 并逐项指出；描述统计与卡方按设计豁免）；单元测试 42/42、引擎自检 37/37、run_case 自检 21/21 全部通过（详见 `tests/` 与检查脚本输出）。v2.0 新功能本地核验：英文任务自动输出英文解释与英文 `report.md`（`language=en`）；`descriptive` 模式仅做描述与数据质量；配对设计（subject/condition/score）产出 `paired t`、`n_pairs=12`、`cohens_dz`、`paired_lines.png` 与 3 个敏感性变体；卡方产出 `chi-square test of independence`、Cramér's V=0.375、`expected_frequencies`、`contingency_bar.png`；三变量相关任务自动 3 对子分析 + Holm 跨分析校正；`task.md` 中 `case_id`/`output_contract` 自动解析（`contract_check.source=task.md`）；任务文本要求去重时自动 `drop_exact_duplicates` 并记账；多表 SQLite 按任务词汇自动选 `biomarkers` 表并警告；`reproduce.py --check` 复跑后核心数值字段 PASS。此外 v1.4 起示例产出 `raw_snapshot.csv`、`data_dictionary.md`、`environment.json`、`reproduce.py`（可独立重跑并复现 result.json），`data_dictionary`/`cleaning_rules`/`charts_detail` 非空；关键词契约（`statistical_test_used`、`descriptive_statistics`、`missing_summary`、`chart_rationale`、`raw_snapshot_path`、`practical_interpretation`）全部映射成功；中文列名绘图不再缺字。
+**自检证据**（本地核验，非正式案例答案）：在公开 UCI 数据上跑通完整流程——Iris 三组 ANOVA F=47.4, p<0.001, ω²=0.38（大效应），Tukey 后验全部显著；Wine 三组 ANOVA F=135.1, ω²=0.60；Concrete 多元回归 R²≈0.62、年龄系数 95% CI≈[0.104, 0.125]，与已知基准一致；合成脏数据（缺失/数值哨兵 -999/异常/重复）上，`detect_missing` 报数值哨兵候选与高缺失阈值标记、`detect_outliers` 对含缺失列不报错、`clean_table` 默认只标记/报告并完整写入 `change_log`；零方差输入下效应量返回 null 而不产生 NaN JSON；新增审计单元检验（构造"3 组用 t 检验、无多重校正、p 与 CI 矛盾、含 NaN、效应量越界、后验 p 变小"的结果 → `audit_result` 判定 fail/warn 并逐项指出；描述统计与卡方按设计豁免）；单元测试 46/46、引擎自检 37/37、run_case 自检 22/22 全部通过（详见 `tests/` 与检查脚本输出）。v2.0 新功能本地核验：英文任务自动输出英文解释与英文 `report.md`（`language=en`）；`descriptive` 模式仅做描述与数据质量；配对设计（subject/condition/score）产出 `paired t`、`n_pairs=12`、`cohens_dz`、`paired_lines.png` 与 3 个敏感性变体；卡方产出 `chi-square test of independence`、Cramér's V=0.375、`expected_frequencies`、`contingency_bar.png`；三变量相关任务自动 3 对子分析 + Holm 跨分析校正；`task.md` 中 `case_id`/`output_contract` 自动解析（`contract_check.source=task.md`）；任务文本要求去重时自动 `drop_exact_duplicates` 并记账；多表 SQLite 按任务词汇自动选 `biomarkers` 表并警告；`reproduce.py --check` 复跑后核心数值字段 PASS。此外 v1.4 起示例产出 `raw_snapshot.csv`、`data_dictionary.md`、`environment.json`、`reproduce.py`（可独立重跑并复现 result.json），`data_dictionary`/`cleaning_rules`/`charts_detail` 非空；关键词契约（`statistical_test_used`、`descriptive_statistics`、`missing_summary`、`chart_rationale`、`raw_snapshot_path`、`practical_interpretation`）全部映射成功；中文列名绘图不再缺字。
 
 **增益可验证性**：平台以相同案例、相同任务、相同工具权限对照"不加载 Skill vs 加载 Skill"的原始输出；本 Skill 的所有结论都绑定到可定位的来源（`evidence`：文件/列/SQL/代码行），可直接复核。
 
@@ -106,7 +106,7 @@
 | 可核验性 | `input.data_sha256`、`raw_snapshot.csv`、`evidence`（claim/source/location）、`reproducibility`（包版本/seed/脚本路径）、`reproduce.py`、`run.log` |
 | 使用增益 | 「常见失败 vs 纠正」对照表；`benchmark/compare_baseline.py` 同数据对比（误用基线 vs Skill 流程）；自审门禁与敏感性分析是裸 Agent 通常缺失的环节 |
 | 创新/方法亮点 | 统计方法决策表 + 假设驱动回退；18 项一致性自审门禁；敏感性分析（去重/缩尾/剔除）；契约别名+关键词映射；任务语言自适应（中/英报告）；`task.md` 契约与 `case_id` 解析；跨分析 Holm 校正；配对/卡方/描述模式；HC3/Cook/交互项；CJK 字体自动回退 |
-| 生态贡献 | 公开仓库（MIT）：`docs/` 方法口径与 20 条误用速查、数据字典/报告模板、`examples/` 五类可运行示例、`tests/` 42 项、`benchmark/` 对照、`requirements.txt`、英文 README 与 GitHub Actions CI；全部仅合成数据 |
+| 生态贡献 | 公开仓库（MIT）：`docs/` 方法口径与 20 条误用速查、数据字典/报告模板、`examples/` 五类可运行示例、`tests/` 46 项、`benchmark/` 对照、`requirements.txt`、英文 README 与 GitHub Actions CI；全部仅合成数据 |
 
 ## 最小调用示例（示意输出，非正式案例结果）
 
