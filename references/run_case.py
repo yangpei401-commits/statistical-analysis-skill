@@ -14,23 +14,27 @@ run_case.py — 一键入口：读取 /input/case.json（或指定路径），�
     python references/run_case.py --case case.json --table measurements --out out/
     python references/run_case.py --case case.json --sql "SELECT * FROM measurements WHERE unit='ng/mL'" --out out/
 
-说明（v1.3）：
-- 支持 analysis.type: group_comparison | correlation | regression；case.json 的 `analyses`
-  （或 `analysis` 列表）可一次给出多个分析，结果写入 subanalyses，顶层保留第一个分析字段。
-- 分析类型/列优先级：命令行参数 > case.json analysis/analyses > 任务文本（task/question）解析
+说明（v2.0）：
+- 支持 analysis.type: group_comparison（含 paired 配对）| correlation | regression | chi_square | descriptive；
+  case.json 的 `analyses`（或 `analysis` 列表）可一次给出多个分析，结果写入 subanalyses，顶层保留第一个分析字段。
+- 分析类型/列优先级：命令行参数 > case.json analysis/analyses > 任务文本（task.md/task/question）解析
   > 列类型启发式（启发式推断会标注 partial 并写入 needs_human_review）。
+- 任务语言自动识别（zh/en）：interpretation 与 report.md 按任务语言输出；列名匹配支持去单位/别名/词边界。
 - 任何分析异常都会被捕获并写入 status=partial 的 result.json（不崩溃、不伪造）。
-- result.json 含 analysis_sample（分析样本核算）、sensitivity_analysis（去重/缩尾/剔除敏感性）、
-  evidence（证据定位）、decision_trace、contract_check、consistency_checks（一致性自审）。
-- 同时生成 report.md（人类可读报告）、cleaned_data.csv、图与 run.log。
-- 缺省"轻干预"：数值缺失编码默认只报告不转换；异常值默认只标记；完全重复默认只报告。
-  通过命令行参数显式触发清洗动作（见 --help）。
+- result.json 含 analysis_sample、sensitivity_analysis、data_dictionary、cleaning_rules、charts_detail、
+  evidence、decision_trace、contract_check、consistency_checks（一致性自审）与跨分析多重性校正。
+- 同时生成 result.json、result_summary.json、report.md、raw_snapshot.csv、cleaned_data.csv、
+  data_dictionary.md、environment.json、reproduce.py、图与 run.log。
+- 缺省"轻干预"：数值缺失编码默认只报告不转换；异常值默认只标记；完全重复默认只报告；
+  任务文本明确要求去重/缺失编码时才自动清洗并记账（见 change_log / data_quality.task_driven_cleaning）。
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import platform
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -68,6 +72,172 @@ def _fmt_p(p) -> str:
         return str(p)
 
 
+def _L(lang: str, zh: str, en: str) -> str:
+    """按语言选择中/英文案。"""
+    return en if str(lang).lower() == "en" else zh
+
+
+_SYNONYMS = {
+    "class": ["species", "cultivar", "variety", "type", "category", "group", "label", "品种", "物种", "类别"],
+    "species": ["class", "cultivar", "variety", "type", "category", "group", "品种", "物种"],
+    "group": ["groups", "treatment", "arm", "condition", "cohort", "分组", "组别", "处理组"],
+    "strength": ["compressive strength", "compressive_strength", "concrete strength", "抗压强度", "强度"],
+    "age": ["ages", "年龄"],
+    "target": ["outcome", "dependent", "response", "结果", "因变量"],
+}
+
+
+def _read_task_md(input_dir: str, case: dict | None = None, raw: dict | None = None) -> str:
+    """读取 task.md / instruction.md 等任务说明文本（若存在）。"""
+    cands: list[str] = []
+    for src in (case or {}, raw or {}):
+        for k in ("task_file", "task_md", "instruction_file", "prompt_file"):
+            v = src.get(k)
+            if isinstance(v, str) and v:
+                cands.append(v if os.path.isabs(v) else os.path.join(input_dir, v))
+    for name in ("task.md", "TASK.md", "instruction.md", "prompt.md", "task.txt"):
+        cands.append(os.path.join(input_dir, name))
+    seen = set()
+    for p in cands:
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) < 2_000_000:
+                with open(p, encoding="utf-8", errors="replace") as fh:
+                    return fh.read()
+        except Exception:
+            continue
+    return ""
+
+
+def _parse_contract_from_text(text: str):
+    """从 task.md 正文解析 output_contract：支持 JSON 块/内联 JSON，或"required fields: a, b, c"式清单。"""
+    s = str(text or "")
+    if not s:
+        return None
+    # 1) JSON 对象（output_contract 后第一个 {...}）
+    idx = 0
+    for _ in range(8):
+        pos = s.find("output_contract", idx)
+        if pos < 0:
+            break
+        brace = s.find("{", pos)
+        if brace >= 0:
+            try:
+                obj, _end = json.JSONDecoder().raw_decode(s[brace:])
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+        idx = pos + len("output_contract")
+    # 2) 行式清单
+    pat = re.compile(r"(?:required\s+fields?|output\s+contract|must\s+(?:include|contain|report)|"
+                     r"output\s+must\s+(?:include|contain)|field[s]?\s*(?:list|required)|"
+                     r"输出契约|输出必须包含|必须包含(?:以下)?字段|契约字段|字段清单|需要输出)[^\n:：]{0,20}[:：]\s*(.+)",
+                     re.I)
+    for m in pat.finditer(s):
+        line = m.group(1).strip()
+        toks = re.findall(r"`([^`]+)`|\"([^\"]+)\"|'([^']+)'", line)
+        fields = [next(x for x in t if x) for t in toks if any(t)]
+        if not fields:
+            parts = re.split(r"[,，、;；\|\s]+", line)
+            fields = [p.strip("`\"' ").rstrip(".") for p in parts]
+            fields = [f for f in fields if re.match(r"^[A-Za-z_][A-Za-z0-9_]{1,39}$", f)]
+        fields = [f for f in fields if re.match(r"^[A-Za-z_][A-Za-z0-9_]{1,39}$", f)]
+        if fields:
+            return {"required": fields}
+    return None
+
+
+def _parse_case_id_from_text(text: str):
+    m = re.search(r"case[_ ]?id\s*[:：]\s*[`\"']?([A-Za-z0-9_.\-]{2,80})", str(text or ""), re.I)
+    return m.group(1) if m else None
+
+
+def _normalize_text(s) -> str:
+    s = str(s or "").lower()
+    s = re.sub(r"[\(\[（【].*?[\)\]）】]", " ", s)
+    s = re.sub(r"[_\-/\\]+", " ", s)
+    s = re.sub(r"[^0-9a-z\u4e00-\u9fff%]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _column_mentions(text, cols) -> list:
+    """在任务文本中匹配列名：规范化（去括号/单位/下划线）、同义词、词边界、英文复数与中文别名。"""
+    nt = _normalize_text(text)
+    low = str(text or "").lower()
+    out: list[str] = []
+    for c in cols:
+        cn = _normalize_text(c)
+        if not cn:
+            continue
+        hit = False
+        if re.search(r"(?<![0-9a-z])" + re.escape(cn) + r"s?(?![0-9a-z])", nt):
+            hit = True
+        elif "_" in str(c) and str(c).lower() in low:
+            hit = True
+        if not hit:
+            syns = list(_SYNONYMS.get(str(c).lower(), [])) + list(_SYNONYMS.get(cn, []))
+            for syn in syns:
+                sn = _normalize_text(syn)
+                if sn and re.search(r"(?<![0-9a-z])" + re.escape(sn) + r"s?(?![0-9a-z])", nt):
+                    hit = True
+                    break
+        if not hit:
+            toks = [t for t in cn.split() if len(t) >= 3]
+            if toks and all(re.search(r"(?<![0-9a-z])" + re.escape(t) + r"s?(?![0-9a-z])", nt) for t in toks):
+                hit = True
+        if hit:
+            out.append(c)
+    return out
+
+
+def _looks_like_id(df: pd.DataFrame, c: str) -> bool:
+    name = str(c).lower()
+    if any(tok in name for tok in ("_id", " id", "id_", "编号", "序号", "index", "rowid", "unnamed")):
+        return True
+    if name in ("id", "no", "no.", "编号"):
+        return True
+    try:
+        s = df[c]
+        if pd.api.types.is_integer_dtype(s):
+            nn = s.dropna()
+            if len(nn) > 10 and nn.is_unique and nn.min() >= 0:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+_UNIT_RE = re.compile(r"^\s*(mpa|gpa|kpa|pa|cm|mm|m|kg|g|mg|µg|μg|ng|ml|l|°c|℃|k|years?|days?|hours?|min|s|ms|%|mg/l|ng/ml|g/ml|岁|年|月|天|小时|分钟|秒)\s*$", re.I)
+
+
+def _infer_units(df: pd.DataFrame, raw: dict | None, task_text: str) -> dict:
+    """单位推断：case.json units > 列名括号单位（如 strength (MPa)）> 任务文本 "X in MPa/单位" 模式。"""
+    units: dict[str, str] = {}
+    if isinstance((raw or {}).get("units"), dict):
+        for k, v in raw["units"].items():
+            if v:
+                units[str(k)] = str(v)
+    for c in df.columns:
+        if str(c) in units:
+            continue
+        m = re.search(r"[\(\[\（【]\s*([^\)\]\）】]{1,15})\s*[\)\]\）】]", str(c))
+        if m and _UNIT_RE.match(m.group(1).strip()):
+            units[str(c)] = m.group(1).strip()
+    if task_text:
+        for c in df.columns:
+            if str(c) in units:
+                continue
+            cn = re.escape(str(c))
+            pat = re.compile(cn + r"[^\n]{0,25}?(?:in|unit[s]?|单位[为是:：]?|\()\s*([A-Za-z°℃%µμ/]+)", re.I)
+            m = pat.search(task_text)
+            if m and _UNIT_RE.match(m.group(1).strip()):
+                units[str(c)] = m.group(1).strip()
+    return units
+
+
 def _find_data_file(case: dict, input_dir: str, explicit: str | None) -> str | None:
     if explicit and os.path.exists(explicit):
         return explicit
@@ -82,8 +252,16 @@ def _find_data_file(case: dict, input_dir: str, explicit: str | None) -> str | N
     return None
 
 
-def _load_data(path: str, raw: dict | None = None, overrides: dict | None = None):
-    """读取数据；SQLite 支持多表（table 指定）与只读 SQL（sql 指定）。返回 (df, meta, warnings)。"""
+def _is_readonly_sql(sql: str) -> bool:
+    s = str(sql or "").strip()
+    if not re.match(r"^(select|with|pragma)\b", s, re.I):
+        return False
+    # 允许末尾单个分号，不允许多语句
+    return not re.search(r";\s*\S", s)
+
+
+def _load_data(path: str, raw: dict | None = None, overrides: dict | None = None, task_text: str = ""):
+    """读取数据；SQLite 支持多表（table 指定/按任务文本自动选表）与只读 SQL（sql 指定）。返回 (df, meta, warnings)。"""
     raw = raw or {}
     overrides = overrides or {}
     warns: list[str] = []
@@ -97,8 +275,11 @@ def _load_data(path: str, raw: dict | None = None, overrides: dict | None = None
             raise RuntimeError("SQLite 数据库中没有非空表")
         sql = overrides.get("sql") or raw.get("sql") or raw.get("query") or raw.get("sql_query")
         if isinstance(sql, str) and sql.strip():
+            if not _is_readonly_sql(sql):
+                raise ValueError("只允许只读 SQL（SELECT/WITH/PRAGMA），且不允许多语句")
             con = sqlite3.connect(path)
             try:
+                con.execute("PRAGMA query_only = ON")
                 df = pd.read_sql_query(sql, con)
             finally:
                 con.close()
@@ -114,10 +295,26 @@ def _load_data(path: str, raw: dict | None = None, overrides: dict | None = None
         if t is None:
             t = non_empty[0]
             if len(non_empty) > 1:
-                warns.append("SQLite 含多个非空表：" + ", ".join(non_empty) +
-                             f"；默认读取第一个表 '{t}'（可用 --table 或 case.json 的 table 字段指定）")
+                # 按任务文本与表名/列名重合度自动选表
+                scores: dict[str, int] = {}
+                for cand in non_empty:
+                    col_names = [c.get("name") for c in schema[cand].get("columns", []) if isinstance(c, dict)]
+                    score = len(_column_mentions(task_text, col_names)) if task_text else 0
+                    if task_text and re.search(r"(?<![0-9a-z])" + re.escape(str(cand).lower()) + r"(?![0-9a-z])",
+                                               _normalize_text(task_text)):
+                        score += 2
+                    scores[cand] = score
+                best = max(non_empty, key=lambda c: (scores.get(c, 0), -non_empty.index(c)))
+                if scores.get(best, 0) > 0:
+                    t = best
+                    warns.append("SQLite 含多个非空表：" + ", ".join(non_empty) +
+                                 f"；按任务文本关键词自动选择表 '{t}'（得分 {scores.get(t)}；可用 --table 显式指定）")
+                else:
+                    warns.append("SQLite 含多个非空表：" + ", ".join(non_empty) +
+                                 f"；未识别到表相关关键词，默认读取第一个表 '{t}'（可用 --table 或 case.json 的 table 字段指定）")
         con = sqlite3.connect(path)
         try:
+            con.execute("PRAGMA query_only = ON")
             df = pd.read_sql_query(f'SELECT * FROM "{t}"', con)
         finally:
             con.close()
@@ -166,40 +363,98 @@ def _guess_columns(df: pd.DataFrame, raw: dict | None) -> tuple[str | None, str 
 
 
 def _parse_task_hints(text: str, df: pd.DataFrame) -> dict:
-    """从任务文本解析分析类型与提及的列名（只在 case.json 未给 analysis 时兜底使用）。"""
+    """从任务文本解析分析类型、设计（配对）与列名（规范化为去单位/别名/词边界匹配）。"""
     t = str(text or "").lower()
     cols = [str(c) for c in df.columns]
-    mentioned = [c for c in cols if c.lower() in t]
+    mentioned = _column_mentions(text, cols)
     num_cols = [c for c in cols if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
                 and not pd.api.types.is_bool_dtype(df[c])]
+    cat_cols = [c for c in cols if c not in num_cols]
+    small_cat = [c for c in num_cols if 2 <= df[c].nunique(dropna=True) <= 8
+                 and (pd.api.types.is_integer_dtype(df[c]) or df[c].nunique(dropna=True) <= 6)]
+    group_like = set(cat_cols) | set(small_cat)
     hints: dict = {"type": None, "mentioned": mentioned}
-    if any(k in t for k in ("regression", "回归", "predict", "预测", "ols", "linear model", "线性模型")):
+
+    is_paired = any(k in t for k in ("paired", "before and after", "pre-post", "pre post",
+                                     "before-after", "配对", "前后测", "前后对比", "同一受试"))
+    if is_paired and any(k in t for k in ("compare", "difference", "change", "比较", "差异", "变化")):
+        hints["type"] = "group_comparison"
+        hints["paired"] = True
+    elif any(k in t for k in ("regression", "回归", "predict", "预测", "ols", "linear model", "线性模型")):
         hints["type"] = "regression"
+    elif any(k in t for k in ("chi-square", "chi square", "chi2", "contingency", "fisher", "卡方", "列联表")):
+        hints["type"] = "chi_square"
     elif any(k in t for k in ("correlation", "相关", "relationship between", "association between")):
         hints["type"] = "correlation"
     elif any(k in t for k in ("compare", "comparison", "difference", "比较", "差异", "anova",
                                "t-test", "t test", "group", "分组", "两组", "多组")):
         hints["type"] = "group_comparison"
-    mn = [c for c in mentioned if c in num_cols]
-    mc = [c for c in mentioned if c not in num_cols]
-    if hints["type"] == "regression" and mn:
-        hints["y"] = mn[-1]
-        x_candidates = [c for c in mentioned if c != hints["y"]]
-        if x_candidates:
-            hints["x_cols"] = x_candidates
+    elif any(k in t for k in ("descriptive", "describe", "summary statistics", "data quality",
+                               "summarize", "描述统计", "数据质量", "数据概况", "清洗")):
+        hints["type"] = "descriptive"
+
+    mn = [c for c in mentioned if c in num_cols and c not in group_like and not _looks_like_id(df, c)]
+    mc = [c for c in mentioned if c in group_like or c in cat_cols]
+
+    if hints["type"] == "regression" and mentioned:
+        y = None
+        m = re.search(r"(?:predict|estimates?|explain|model(?:s|ed|ing)?|预测|解释)\s+(.{2,70}?)"
+                      r"(?:\s+(?:from|using|with|based on|by|用|基于)\b|$|[\.;。；,])", t)
+        if m:
+            pm = _column_mentions(m.group(1), [c for c in mentioned if c != "const"])
+            if pm:
+                y = pm[-1]
+        if y is None:
+            m2 = re.search(r"(?:target|outcome|dependent|response|因变量|结果变量|目标变量)\s*(?:is|:)?\s*(.{2,50})", t)
+            if m2:
+                pm2 = _column_mentions(m2.group(1), mentioned)
+                y = pm2[0] if pm2 else None
+        if y is None and mn:
+            y = mn[-1]
+        if y is not None:
+            hints["y"] = y
+            xs = [c for c in mentioned if c != y and c in df.columns and not _looks_like_id(df, c)]
+            if xs:
+                hints["x_cols"] = xs
     elif hints["type"] == "correlation" and len(mn) >= 2:
-        hints["x"], hints["y"] = mn[0], mn[1]
+        x = y = None
+        for pat in (r"between\s+(.{2,50}?)\s+and\s+(.{2,50}?)(?:[\.;。；]|$)",
+                    r"(?:of|for)\s+(.{2,40}?)\s+(?:with|against|and)\s+(.{2,40}?)(?:[\.;。；]|$)"):
+            m = re.search(pat, t)
+            if m:
+                c1 = _column_mentions(m.group(1), mn)
+                c2 = _column_mentions(m.group(2), mn)
+                if c1 and c2 and c1[0] != c2[0]:
+                    x, y = c1[0], c2[0]
+                    break
+        if x is None:
+            x, y = mn[0], mn[1]
+        hints["x"], hints["y"] = x, y
     elif hints["type"] == "group_comparison":
         if mn:
             hints["target"] = mn[-1]
+        m = re.search(r"(?:difference[s]? in|compare|比较)\s+(.{2,50}?)"
+                      r"(?:\s+(?:across|between|among|by|in|group|groups)|[\.;。；]|$)", t)
+        if m:
+            pm = _column_mentions(m.group(1), [c for c in mn])
+            if pm:
+                hints["target"] = pm[0]
         if mc:
             hints["group"] = mc[0]
-        elif mn:
-            others = [c for c in num_cols if c != hints.get("target")]
+        if not hints.get("group") and mn:
+            others = [c for c in num_cols if c != hints.get("target") and c not in mn]
             for c in others:
                 if 2 <= df[c].nunique(dropna=True) <= 6:
                     hints["group"] = c
                     break
+    elif hints["type"] == "chi_square":
+        non_num = [c for c in mentioned if c in cat_cols or c in group_like]
+        if len(non_num) >= 2:
+            hints["group"], hints["target"] = non_num[0], non_num[1]
+        elif non_num:
+            hints["group"] = non_num[0]
+            if mn:
+                hints["target"] = mn[0]
     return hints
 
 
@@ -216,18 +471,25 @@ def _ci_block(target: str, alpha: float, low, high) -> dict:
 
 
 def _interpret_group(labels, test_name: str, p, primary: dict | None, alpha: float,
-                     target: str | None = None) -> str:
-    sig = "有" if (p is not None and float(p) < alpha) else "无"
+                     target: str | None = None, lang: str = "zh") -> str:
     primary = primary or {}
     eff_txt = ""
     if primary.get("name"):
-        eff_txt = f"；{primary['name']}={primary.get('value')}"
+        eff_txt = f"; {primary['name']}={primary.get('value')}"
         if primary.get("ci_low") is not None:
-            eff_txt += f"（95% CI [{primary.get('ci_low')}, {primary.get('ci_high')}]）"
+            eff_txt += f" (95% CI [{primary.get('ci_low')}, {primary.get('ci_high')}])"
         if primary.get("interpretation"):
-            eff_txt += f"，效应量级别：{primary['interpretation']}"
-    var_txt = f"变量 '{target}' 在 " if target else ""
-    return (f"在 α={alpha} 下，{var_txt}{len(labels)} 组（{', '.join(map(str, labels))}）比较结果显示组间差异{sig}统计学意义"
+            eff_txt += f", magnitude: {primary['interpretation']}"
+    sig = (p is not None and float(p) < alpha)
+    var_txt = f"'{target}' " if target else ""
+    if str(lang).lower() == "en":
+        return (f"At alpha={alpha}, the comparison of {len(labels)} groups ({', '.join(map(str, labels))}) "
+                f"on {var_txt}showed {'a statistically significant' if sig else 'no statistically significant'} "
+                f"difference ({test_name}, p={_fmt_p(p)}{eff_txt}). Practical significance should be judged "
+                "against a field-specific minimal important difference; a non-significant result does not prove no difference.")
+    sig_zh = "有" if sig else "无"
+    return (f"在 α={alpha} 下，{('变量 ' + chr(39) + str(target) + chr(39) + ' 在 ') if target else ''}"
+            f"{len(labels)} 组（{', '.join(map(str, labels))}）比较结果显示组间差异{sig_zh}统计学意义"
             f"（{test_name}, p={_fmt_p(p)}{eff_txt}）。"
             "是否具有实际意义需结合领域最小重要差值判断；统计不显著不等于证明无差异。")
 
@@ -538,6 +800,42 @@ def _charts_detail(charts: list) -> list:
     return out
 
 
+def _build_result_summary(r: dict) -> dict:
+    """生成 result_summary.json 的精简摘要（方便快速阅读与展示，完整信息仍在 result.json）。"""
+    inf = r.get("inference") or {}
+    eff = ((r.get("effect_sizes") or {}).get("primary") or {})
+    ci = ((r.get("confidence_intervals") or {}).get("primary") or {})
+    sa = r.get("analysis_sample") or {}
+    artifacts = [str(p) for p in (r.get("charts") or [])]
+    for key in ("report_path", "cleaned_data_path", "raw_snapshot", "data_dictionary_path",
+                "environment_json", "summary_path"):
+        p = (r.get("reproducibility") or {}).get(key)
+        if p:
+            artifacts.append(os.path.basename(str(p)))
+    return {
+        "case_id": r.get("case_id"), "status": r.get("status"), "language": r.get("language"),
+        "data_file": (r.get("input") or {}).get("data_file"),
+        "n_total": sa.get("n_total"), "n_used": sa.get("n_used"), "n_excluded": sa.get("n_excluded"),
+        "primary_analysis": {
+            "type": ((r.get("assumptions") or {}).get("design") or {}).get("type"),
+            "test": inf.get("test"), "statistic": inf.get("statistic"),
+            "df": inf.get("df", inf.get("df_within", inf.get("dof"))),
+            "p_value": inf.get("p_value"), "decision": inf.get("decision"),
+            "effect_name": eff.get("name"), "effect_value": eff.get("value"),
+            "effect_ci": [eff.get("ci_low"), eff.get("ci_high")],
+            "ci_target": ci.get("target"), "ci_low": ci.get("low"), "ci_high": ci.get("high"),
+            "interpretation": r.get("interpretation"),
+        },
+        "sensitivity_robust": (r.get("sensitivity_analysis") or {}).get("robust"),
+        "consistency_overall": (r.get("consistency_checks") or {}).get("overall"),
+        "contract_present": (r.get("contract_check") or {}).get("present"),
+        "contract_missing": (r.get("contract_check") or {}).get("missing"),
+        "warnings": (r.get("warnings") or [])[:8],
+        "needs_human_review": (r.get("needs_human_review") or [])[:8],
+        "artifacts": sorted(set(artifacts)),
+    }
+
+
 def _data_dictionary_md(case_id: str, dd: dict) -> str:
     lines = [f"# 数据字典：{case_id}", "",
              "| 列名 | dtype | 非空 | 缺失 | 唯一值 | 角色 | 单位 | 范围/高频取值 | 示例值 |",
@@ -553,8 +851,12 @@ def _data_dictionary_md(case_id: str, dd: dict) -> str:
         ex = ", ".join(info.get("sample_values", [])[:3])
         lines.append(f"| {col} | {info.get('dtype', '')} | {info.get('n_non_null', '')} | {info.get('n_missing', '')} | "
                      f"{info.get('n_unique', '')} | {info.get('role', '')} | {info.get('unit', '') or ''} | {rng} | {ex} |")
+    missing_units = [c for c, info in (dd or {}).items()
+                     if isinstance(info, dict) and info.get("role") in ("numeric", "categorical_numeric")
+                     and not info.get("unit")]
     lines.append("")
-    lines.append("> 说明：本字典由 run_case.py 在清洗后数据上自动生成；单位未知时留空，需结合数据字典/README 人工确认。")
+    lines.append("> 说明：本字典由 run_case.py 在清洗后数据上自动生成；单位未知时留空，需结合数据字典/README 人工确认。"
+                 + (f" 需要确认单位的数值列：{', '.join(missing_units[:20])}" if missing_units else ""))
     return "\n".join(lines)
 
 
@@ -578,21 +880,99 @@ def _reproduce_script_content(run_case_path: str, args, case_path: str, input_di
             argv += [flag, str(v)]
     if getattr(args, "drop_exact_duplicates", False):
         argv += ["--drop-exact-duplicates"]
+    if getattr(args, "paired", False):
+        argv += ["--paired"]
+    if getattr(args, "subject_col", None):
+        argv += ["--subject-col", str(args.subject_col)]
+    if getattr(args, "interactions", None):
+        argv += ["--interactions", str(args.interactions)]
     if getattr(args, "outlier_action", "flag") not in (None, "flag"):
         argv += ["--outlier-action", str(args.outlier_action)]
     if getattr(args, "case_id", None):
         argv += ["--case-id", str(args.case_id)]
+    if getattr(args, "lang", None) and str(args.lang) not in ("auto", "None", ""):
+        argv += ["--lang", str(args.lang)]
+    orig_out = os.path.abspath(args.out)
     return (
         "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"
-        "\"\"\"自动生成的复现入口：调用本 Skill 的 run_case.py 以相同参数重跑，得到相同 result.json。\"\"\"\n"
-        "import os\nimport subprocess\nimport sys\n\n"
-        f"RUN_CASE = {run_case_path!r}\n"
-        f"ARGS = {argv!r}\n\n"
+        "\"\"\"自动生成的复现入口：调用本 Skill 的 run_case.py 以相同参数重跑。\n\n"
+        "用法：\n"
+        "  python reproduce.py                 # 原输出目录重跑\n"
+        "  python reproduce.py --out DIR       # 写到指定目录\n"
+        "  python reproduce.py --check         # 写到 <out>/_reproduced 并比对核心数值字段\n"
+        "  python reproduce.py --run-case PATH # 显式指定 run_case.py（默认自动搜索）\n"
+        "\"\"\"\n"
+        "import json\nimport os\nimport subprocess\nimport sys\n\n"
+        f"ORIGINAL_RUN_CASE = {run_case_path!r}\n"
+        f"BASE_ARGS = {argv!r}\n"
+        f"ORIGINAL_OUT = {orig_out!r}\n"
+        "CANDIDATES = [ORIGINAL_RUN_CASE,\n"
+        "              os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'references', 'run_case.py'),\n"
+        "              '/skills/weekly-skill/references/run_case.py']\n\n"
+        "def find_run_case(override=None):\n"
+        "    cands = [override] if override else []\n"
+        "    env_dir = os.environ.get('STAT_SKILL_DIR')\n"
+        "    if env_dir:\n"
+        "        cands.append(os.path.join(env_dir, 'references', 'run_case.py'))\n"
+        "        cands.append(os.path.join(env_dir, 'run_case.py'))\n"
+        "    cands += CANDIDATES\n"
+        "    for c in cands:\n"
+        "        if c and os.path.exists(c):\n"
+        "            return c\n"
+        "    return None\n\n"
+        "def stable(o):\n"
+        "    if isinstance(o, dict):\n"
+        "        return {k: stable(v) for k, v in o.items() if k not in ('generated_at',)}\n"
+        "    if isinstance(o, list):\n"
+        "        return [stable(v) for v in o]\n"
+        "    return o\n\n"
+        "def compare(orig_path, new_path):\n"
+        "    try:\n"
+        "        a = json.load(open(orig_path, encoding='utf-8'))\n"
+        "        b = json.load(open(new_path, encoding='utf-8'))\n"
+        "    except Exception as e:\n"
+        "        print('FAIL cannot load results:', e)\n"
+        "        return 1\n"
+        "    keys = ['inference', 'effect_sizes', 'confidence_intervals', 'analysis_sample',\n"
+        "            'sensitivity_analysis', 'descriptive', 'data_quality', 'consistency_checks']\n"
+        "    bad = [k for k in keys if stable(a.get(k)) != stable(b.get(k))]\n"
+        "    if bad:\n"
+        "        print('FAIL reproduced values differ for:', ', '.join(bad))\n"
+        "        return 1\n"
+        "    print('PASS reproduced core numeric fields match (seed/n_boot identical)')\n"
+        "    return 0\n\n"
         "def main() -> int:\n"
-        "    if not os.path.exists(RUN_CASE):\n"
-        "        print('run_case.py not found:', RUN_CASE, file=sys.stderr)\n"
+        "    argv = sys.argv[1:]\n"
+        "    out_override = None; check = False; rc_override = None\n"
+        "    i = 0\n"
+        "    while i < len(argv):\n"
+        "        if argv[i] == '--out' and i + 1 < len(argv):\n"
+        "            out_override = argv[i + 1]; i += 2\n"
+        "        elif argv[i] == '--check':\n"
+        "            check = True; i += 1\n"
+        "        elif argv[i] == '--run-case' and i + 1 < len(argv):\n"
+        "            rc_override = argv[i + 1]; i += 2\n"
+        "        else:\n"
+        "            i += 1\n"
+        "    rc = find_run_case(rc_override)\n"
+        "    if not rc:\n"
+        "        print('run_case.py not found; set STAT_SKILL_DIR or pass --run-case', file=sys.stderr)\n"
         "        return 2\n"
-        "    return subprocess.call([sys.executable, RUN_CASE] + ARGS)\n\n"
+        "    args = list(BASE_ARGS)\n"
+        "    target_out = out_override\n"
+        "    if check and target_out is None:\n"
+        "        target_out = os.path.join(ORIGINAL_OUT, '_reproduced')\n"
+        "    if target_out is not None:\n"
+        "        if '--out' in args:\n"
+        "            args[args.index('--out') + 1] = target_out\n"
+        "        else:\n"
+        "            args += ['--out', target_out]\n"
+        "    code = subprocess.call([sys.executable, rc] + args)\n"
+        "    if code != 0:\n"
+        "        return code\n"
+        "    if check:\n"
+        "        return compare(os.path.join(ORIGINAL_OUT, 'result.json'), os.path.join(target_out, 'result.json'))\n"
+        "    return 0\n\n"
         "if __name__ == '__main__':\n"
         "    sys.exit(main())\n")
 
@@ -625,6 +1005,9 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
         res["trace"].append("仅完成描述统计（分析目标未识别）")
         res["inference"] = {"test": "none", "reason": "group/target column not identified"}
         return res
+
+    if spec.get("paired") or str(spec.get("design") or "").lower() in ("paired", "repeated", "repeated_measures"):
+        return _analyze_paired_group(df, spec, ctx, res)
 
     res["assumptions"]["design"] = {"type": "group_comparison", "group": group_col, "target": target_col}
     n_total = len(df)
@@ -716,7 +1099,8 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
             med_b = st.bootstrap_ci(b, "median", alpha=alpha, seed=ctx["seed"])
             cis = {"primary": _ci_block(f"median ({labels[0]})", alpha, med_a.get("ci_low"), med_a.get("ci_high")),
                    "all": {"median_bootstrap": {str(labels[0]): med_a, str(labels[1]): med_b}}}
-        interpretation = _interpret_group(labels, chosen, inference.get("p_value"), primary, alpha, target=target_col)
+        interpretation = _interpret_group(labels, chosen, inference.get("p_value"), primary, alpha,
+                                          target=target_col, lang=ctx.get("lang", "zh"))
     else:
         if all_normal and equal_var:
             inference = st.oneway_anova(groups, alpha=alpha); chosen = "one-way ANOVA"
@@ -736,7 +1120,8 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
             inference["posthoc"] = st.posthoc_dunn(groups, [str(l) for l in labels])
         cis = {"all": {"group_mean_ci": {str(l): st.mean_ci(g, alpha) for l, g in zip(labels, groups)}},
                "note": "组均值 95% CI；两两差异的区间估计见 inference.posthoc（Tukey CI）"}
-        interpretation = _interpret_group(labels, chosen, inference.get("p_value"), primary, alpha, target=target_col)
+        interpretation = _interpret_group(labels, chosen, inference.get("p_value"), primary, alpha,
+                                          target=target_col, lang=ctx.get("lang", "zh"))
 
     inference["alpha"] = alpha
     p_chart = _chart_path(ctx, "group_comparison.png")
@@ -766,7 +1151,6 @@ def _analyze_group(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     if k > 2 and inference.get("posthoc", {}).get("pairs"):
         res["evidence"].append(_ev("后验两两比较（校正后 p）", "result.json", "inference.posthoc.pairs"))
 
-    res["assumptions"] = res["assumptions"]
     res["inference"] = inference
     res["effect_sizes"] = effect_sizes
     res["confidence_intervals"] = cis
@@ -833,10 +1217,16 @@ def _analyze_correlation(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     cis = {"primary": _ci_block(f"correlation ({inference.get('method')}) {x_col} vs {y_col}", alpha,
                                 inference.get("ci_low"), inference.get("ci_high")),
            "all": {k: inference.get(k) for k in ("ci_low", "ci_high", "alpha") if k in inference}}
-    interpretation = (f"{x_col} 与 {y_col} 的 {inference.get('method')} 相关 r={inference.get('r')} "
-                      f"(n={inference.get('n')}, p={_fmt_p(inference.get('p_value'))}, 95% CI "
-                      f"[{inference.get('ci_low')}, {inference.get('ci_high')}])；"
-                      f"效应量级别：{primary.get('interpretation')}。相关不等于因果。")
+    if str(ctx.get("lang", "zh")).lower() == "en":
+        interpretation = (f"The {inference.get('method')} correlation between {x_col} and {y_col} is "
+                          f"r={inference.get('r')} (n={inference.get('n')}, p={_fmt_p(inference.get('p_value'))}, "
+                          f"95% CI [{inference.get('ci_low')}, {inference.get('ci_high')}]); "
+                          f"magnitude: {primary.get('interpretation')}. Correlation does not imply causation.")
+    else:
+        interpretation = (f"{x_col} 与 {y_col} 的 {inference.get('method')} 相关 r={inference.get('r')} "
+                          f"(n={inference.get('n')}, p={_fmt_p(inference.get('p_value'))}, 95% CI "
+                          f"[{inference.get('ci_low')}, {inference.get('ci_high')}])；"
+                          f"效应量级别：{primary.get('interpretation')}。相关不等于因果。")
     res["trace"].append(f"相关分析：{x_col} vs {y_col}，方法自动选择（{inference.get('selection_reason')}）")
 
     charts = []
@@ -911,10 +1301,15 @@ def _analyze_regression(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
         res["inference"] = {"test": "none", "reason": "y/x columns not identified"}
         return res
 
-    res["assumptions"]["design"] = {"type": "regression", "y": y_col, "x": list(x_cols)}
+    interactions = spec.get("interactions") or []
+    if isinstance(interactions, str):
+        interactions = _csv_list(interactions)
+    res["assumptions"]["design"] = {"type": "regression", "y": y_col, "x": list(x_cols),
+                                    "interactions": list(interactions)}
     n_total = len(df)
     p_diag = _chart_path(ctx, "regression_diagnostics.png")
-    inference = st.linear_regression(df, y_col, list(x_cols), alpha=alpha, plot_path=p_diag)
+    inference = st.linear_regression(df, y_col, list(x_cols), alpha=alpha, plot_path=p_diag,
+                                     interactions=interactions)
     n_used = inference.get("n_used")
     res["analysis_sample"] = {"n_total": int(n_total), "n_used": int(n_used) if n_used is not None else None,
                               "n_excluded": int(n_total - (n_used or 0)),
@@ -936,11 +1331,20 @@ def _analyze_regression(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     conf = [{"term": c["term"], "ci_low": c["ci_low"], "ci_high": c["ci_high"]}
             for c in inference.get("coefficients", [])]
     cis = {"coefficients": conf, "alpha": alpha,
-           "meaning": f"各回归系数的 {int(round((1 - alpha) * 100))}% 置信区间；不包含 0 对应 p<{alpha}。"}
-    interpretation = (f"OLS 回归（n={inference.get('n_used')}）：R²={r2}，调整 R²={inference.get('adj_r2')}，"
-                      f"整体 F={inference.get('f_statistic')} (p={_fmt_p(inference.get('f_p_value'))})。"
-                      "系数方向与大小见 inference.coefficients；是否具有实际意义需结合领域阈值，"
-                      "并检查残差正态性/同方差/VIF 诊断。")
+           "meaning": (_L(ctx.get("lang", "zh"),
+                          f"各回归系数的 {int(round((1 - alpha) * 100))}% 置信区间；不包含 0 对应 p<{alpha}。",
+                          f"{int(round((1 - alpha) * 100))}% confidence intervals for each regression coefficient; "
+                          f"an interval excluding 0 corresponds to p<{alpha}."))}
+    if str(ctx.get("lang", "zh")).lower() == "en":
+        interpretation = (f"OLS regression (n={inference.get('n_used')}): R2={r2}, adjusted R2={inference.get('adj_r2')}, "
+                          f"omnibus F={inference.get('f_statistic')} (p={_fmt_p(inference.get('f_p_value'))}). "
+                          "Coefficient directions and sizes are in inference.coefficients; judge practical relevance "
+                          "against field thresholds and check residual normality/homoscedasticity/VIF diagnostics.")
+    else:
+        interpretation = (f"OLS 回归（n={inference.get('n_used')}）：R²={r2}，调整 R²={inference.get('adj_r2')}，"
+                          f"整体 F={inference.get('f_statistic')} (p={_fmt_p(inference.get('f_p_value'))})。"
+                          "系数方向与大小见 inference.coefficients；是否具有实际意义需结合领域阈值，"
+                          "并检查残差正态性/同方差/VIF 诊断。")
     res["trace"].append(f"回归：y={y_col}, x={x_cols}；R²={r2}, adj R²={inference.get('adj_r2')}")
     res["evidence"].append(_ev(f"OLS 回归 R²={r2}, adjR²={inference.get('adj_r2')}, n={inference.get('n_used')}",
                                "result.json", "inference"))
@@ -1007,6 +1411,362 @@ def _analyze_regression(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     return res
 
 
+def _analyze_paired_group(df: pd.DataFrame, spec: dict, ctx: dict, res: dict) -> dict:
+    """配对设计（同受试者两条件/前后测）：配对 t 或 Wilcoxon 符号秩 + d_z/秩效应量 + 配对 CI。"""
+    alpha = ctx["alpha"]; lang = ctx.get("lang", "zh")
+    group_col = spec.get("group"); target_col = spec.get("target")
+    subject = spec.get("subject") or spec.get("subject_column") or spec.get("subject_id")
+    if not (group_col and target_col and group_col in df.columns and target_col in df.columns):
+        res["status"] = "partial"
+        res["needs_review"].append("配对分析需要明确分组列与结果变量（--group-col/--target-col）")
+        res["inference"] = {"test": "none", "reason": "paired group/target not identified"}
+        return res
+    n_total = len(df)
+    sub = df.copy()
+    sub[target_col] = pd.to_numeric(sub[target_col], errors="coerce")
+    labels = sorted(sub[group_col].dropna().unique().tolist(), key=str)
+    res["assumptions"]["design"] = {"type": "group_comparison", "group": group_col, "target": target_col,
+                                    "pairing": "paired", "subject": subject if (subject and subject in df.columns) else None}
+    if len(labels) != 2:
+        res["status"] = "partial"
+        res["needs_review"].append("配对设计需要恰好 2 个条件/组别；当前组数=" + str(len(labels)))
+        res["inference"] = {"test": "none", "reason": "paired design requires exactly 2 levels"}
+        return res
+    pair_df = None
+    if subject and subject in df.columns:
+        sub = sub.dropna(subset=[subject, group_col, target_col])
+        try:
+            piv = sub.pivot_table(index=subject, columns=group_col, values=target_col, aggfunc="mean")
+        except Exception:
+            piv = None
+        if piv is not None and all(l in piv.columns for l in labels):
+            pair_df = piv[labels].dropna()
+    if pair_df is None:
+        sub = sub.dropna(subset=[group_col, target_col])
+        gs = [sub.loc[sub[group_col] == l, target_col].to_numpy(dtype=float) for l in labels]
+        n_pairs = min(len(gs[0]), len(gs[1]))
+        if n_pairs < 3:
+            res["status"] = "partial"
+            res["needs_review"].append("配对数不足（<3）")
+            res["inference"] = {"test": "none", "reason": "insufficient paired observations"}
+            return res
+        pair_df = pd.DataFrame({labels[0]: gs[0][:n_pairs], labels[1]: gs[1][:n_pairs]})
+        res["warnings"].append("未找到受试者 ID 列：按两组原始顺序一一配对（配对关系需人工确认）")
+        res["needs_review"].append("配对关系按行序假定，请确认是否同一受试者/同一批次")
+    a = pair_df[labels[0]].to_numpy(dtype=float)
+    b = pair_df[labels[1]].to_numpy(dtype=float)
+    n_pairs = int(len(a))
+    if n_pairs < 3:
+        res["status"] = "partial"
+        res["needs_review"].append("完整配对数不足（<3）")
+        res["inference"] = {"test": "none", "reason": "insufficient complete pairs"}
+        return res
+    diff = a - b
+    res["analysis_sample"] = {"n_total": int(n_total), "n_used": int(n_pairs * 2),
+                              "n_excluded": int(n_total - n_pairs * 2),
+                              "reasons": {"missing_or_incomplete_pairs": int(n_total - n_pairs * 2)},
+                              "n_pairs": int(n_pairs),
+                              "by_group": {str(labels[0]): int(n_pairs), str(labels[1]): int(n_pairs)}}
+    res["trace"].append(f"配对样本：n_total={n_total}，完整配对 {n_pairs} 对（n_used={n_pairs * 2} 行）")
+    res["evidence"].append(_ev(f"配对样本 n_pairs={n_pairs}，n_total={n_total}", "result.json", "analysis_sample"))
+    nd = st.normality(diff, alpha=alpha)
+    res["assumptions"]["normality"] = {"difference": nd, str(labels[0]): st.normality(a, alpha=alpha),
+                                       str(labels[1]): st.normality(b, alpha=alpha)}
+    res["assumptions"]["design"].update({"n_groups": 2, "n_pairs": n_pairs, "outcome_type": "continuous"})
+    res["evidence"].append(_ev(f"差值正态性 {nd.get('method')} p={_fmt_p(nd.get('p_value'))} ({nd.get('conclusion')})",
+                               "result.json", "assumptions.normality.difference"))
+    if nd.get("conclusion") == "normal":
+        inference = st.paired_ttest(a, b, alpha=alpha)
+        chosen = "paired t"
+        dz = st.cohens_dz_paired(a, b)
+        primary = _primary_effect("cohens_dz", dz.get("cohens_dz"), f"{labels[0]} minus {labels[1]}")
+        effect_sizes = {"primary": primary, "all": {**dz}}
+        dci = st.paired_diff_ci(a, b, alpha=alpha)
+        cis = {"primary": _ci_block(f"paired mean difference ({labels[0]} - {labels[1]})", alpha,
+                                    dci.get("ci_low"), dci.get("ci_high")),
+               "all": {**dci, "group_mean_ci": {str(labels[0]): st.mean_ci(a, alpha), str(labels[1]): st.mean_ci(b, alpha)}}}
+    else:
+        inference = st.wilcoxon(a, b, alpha=alpha)
+        chosen = "Wilcoxon signed-rank"
+        rb = st.rank_biserial(a, b)
+        primary = _primary_effect("rank_biserial_r", rb.get("rank_biserial_r"),
+                                  f"positive means {labels[0]} tends larger than {labels[1]} (paired approximation)")
+        effect_sizes = {"primary": primary, "all": {**rb, "note": "Wilcoxon 符号秩检验的秩效应量近似（基于两组边际秩）"}}
+        med_diff = st.bootstrap_ci(diff, "median", alpha=alpha, seed=ctx["seed"])
+        cis = {"primary": _ci_block(f"median paired difference ({labels[0]} - {labels[1]})", alpha,
+                                    med_diff.get("ci_low"), med_diff.get("ci_high")),
+               "all": {"median_diff_bootstrap": med_diff}}
+    inference["alpha"] = alpha
+    res["inference"] = inference
+    res["effect_sizes"] = effect_sizes
+    res["confidence_intervals"] = cis
+    res["interpretation"] = _interpret_group(labels, chosen, inference.get("p_value"), primary, alpha,
+                                             target=target_col, lang=lang)
+    charts = []
+    try:
+        p1 = _chart_path(ctx, "paired_lines.png")
+        st.save_paired_lines(a, b, str(labels[0]), str(labels[1]), p1,
+                             title=f"{ctx['case_id']}: paired {target_col} ({labels[0]} vs {labels[1]})")
+        charts.append(os.path.basename(p1))
+        res["evidence"].append(_ev("配对连线图（每线为一个配对单元）", p1, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"配对图生成失败：{type(e).__name__}: {e}")
+    try:
+        p2 = _chart_path(ctx, f"distribution_diff_{_safe_name(target_col)}.png")
+        st.save_distribution(pd.Series(diff), f"{target_col} difference ({labels[0]} - {labels[1]})", p2,
+                             title=f"{ctx['case_id']}: paired differences")
+        charts.append(os.path.basename(p2))
+        res["evidence"].append(_ev("配对差值分布图（直方图+KDE）", p2, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"差值分布图生成失败：{type(e).__name__}: {e}")
+    res["charts"] = charts
+    res["evidence"].append(_ev(f"{chosen}: statistic={inference.get('statistic')}, p={_fmt_p(inference.get('p_value'))}",
+                               "result.json", "inference"))
+
+    # 配对敏感性：主分析 + 去重配对 + 差值缩尾 + 剔除差值极端值
+    variants = [{"name": "primary", "definition": "主分析口径（全部完整配对）", "n_used": int(n_pairs * 2),
+                 "statistic": inference.get("statistic"), "p_value": inference.get("p_value"),
+                 "effect_name": primary.get("name"), "effect_value": primary.get("value"),
+                 "significant": bool(inference.get("p_value") is not None and float(inference["p_value"]) < alpha)}]
+
+    def _pair_variant(name, definition, aa, bb):
+        if len(aa) < 3:
+            variants.append({"name": name, "definition": definition, "error": "n<3"})
+            return
+        dd = aa - bb
+        if st.normality(dd, alpha=alpha).get("conclusion") == "normal":
+            inf2 = st.paired_ttest(aa, bb, alpha=alpha); eff2 = st.cohens_dz_paired(aa, bb).get("cohens_dz")
+            en2 = "cohens_dz"
+        else:
+            inf2 = st.wilcoxon(aa, bb, alpha=alpha); eff2 = st.rank_biserial(aa, bb).get("rank_biserial_r")
+            en2 = "rank_biserial_r"
+        p2 = inf2.get("p_value")
+        variants.append({"name": name, "definition": definition, "n_used": int(len(aa) * 2),
+                         "statistic": inf2.get("statistic"), "p_value": p2, "effect_name": en2,
+                         "effect_value": eff2, "significant": bool(p2 is not None and float(p2) < alpha)})
+    try:
+        keep = ~pair_df.duplicated()
+        _pair_variant("drop_exact_duplicate_pairs", "删除完全相同的配对后重算", a[keep.to_numpy()], b[keep.to_numpy()])
+        q1, q3 = np.percentile(diff, [25, 75]); iqr = q3 - q1
+        if iqr > 0:
+            dc = np.clip(diff, q1 - 1.5 * iqr, q3 + 1.5 * iqr)
+            _pair_variant("winsorize_diff_1.5iqr", "配对差值 1.5×IQR 缩尾后重算", b + dc, b)
+            m = (diff >= q1 - 1.5 * iqr) & (diff <= q3 + 1.5 * iqr)
+            _pair_variant("exclude_diff_outliers_1.5iqr", "剔除差值 1.5×IQR 外配对后重算", a[m], b[m])
+        res["sensitivity_analysis"] = _summarize_sensitivity(variants, kind="group")
+    except Exception as e:
+        res["warnings"].append(f"配对敏感性分析失败：{type(e).__name__}: {e}")
+    return res
+
+
+def _analyze_chisq(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
+    """分类-分类关联：卡方（期望频数不足且 2×2 时 Fisher）+ Cramér's V / OR。"""
+    alpha = ctx["alpha"]; lang = ctx.get("lang", "zh")
+    res = {"type": "chi_square", "status": "complete", "assumptions": {}, "inference": {},
+           "effect_sizes": {}, "confidence_intervals": {}, "interpretation": "", "charts": [],
+           "evidence": [], "trace": [], "warnings": [], "needs_review": [],
+           "analysis_sample": {}, "sensitivity_analysis": {}}
+    row_var = spec.get("group"); col_var = spec.get("target")
+    if not (row_var and col_var and row_var in df.columns and col_var in df.columns):
+        res["status"] = "partial"
+        res["needs_review"].append("卡方/Fisher 分析需要明确两个分类变量（--group-col 与 --target-col）")
+        res["inference"] = {"test": "none", "reason": "categorical row/col variables not identified"}
+        return res
+    if row_var == col_var:
+        res["status"] = "partial"
+        res["needs_review"].append("行变量与列变量相同，无法做列联表分析")
+        res["inference"] = {"test": "none", "reason": "same row and column variable"}
+        return res
+    sub = df[[row_var, col_var]].copy()
+    n_total = len(df)
+    miss = int(sub.isna().any(axis=1).sum())
+    sub = sub.dropna()
+    n_used = int(len(sub))
+    res["analysis_sample"] = {"n_total": int(n_total), "n_used": n_used, "n_excluded": int(n_total - n_used),
+                              "reasons": {"missing_row_or_col": miss}}
+    res["trace"].append(f"分析样本：n_total={n_total} → n_used={n_used}（列表删缺失）")
+    res["evidence"].append(_ev(f"列联表样本 n_used={n_used}（n_total={n_total}）", "result.json", "analysis_sample"))
+    sub[row_var] = sub[row_var].astype(str)
+    sub[col_var] = sub[col_var].astype(str)
+    tab = pd.crosstab(sub[row_var], sub[col_var])
+    k_row, k_col = tab.shape
+    res["assumptions"]["design"] = {"type": "chi_square", "row_var": row_var, "col_var": col_var,
+                                    "n_levels_row": int(k_row), "n_levels_col": int(k_col),
+                                    "n_total": int(n_total), "n_used": n_used, "outcome_type": "categorical"}
+    if k_row < 2 or k_col < 2:
+        res["status"] = "partial"
+        res["needs_review"].append("列联表行/列水平不足 2 个，无法做关联检验")
+        res["inference"] = {"test": "none", "reason": "contingency table has fewer than 2 levels"}
+        return res
+    if k_row > 12 or k_col > 12:
+        res["warnings"].append("列联表水平较多（>12），卡方近似可能不稳定，建议合并稀有类别或人工确认")
+        res["needs_review"].append("列联表水平过多，检查是否需要合并类别")
+    chi = st.chi_square(tab.to_numpy())
+    res["assumptions"]["expected_frequencies"] = {
+        "min_expected": chi.get("min_expected"), "expected_lt5_count": chi.get("expected_lt5_count"),
+        "rule": "卡方近似要求期望频数<5 的格子比例不高；2×2 表期望频数<5 时用 Fisher 精确检验"}
+    cv = chi.get("cramers_v")
+    use_fisher = (chi.get("expected_lt5_count") or 0) > 0 and (k_row == 2 and k_col == 2)
+    if use_fisher:
+        fi = st.fisher_exact(tab.to_numpy(), alpha=alpha)
+        orr = st.odds_ratio_with_ci(tab.to_numpy(), level=1 - alpha)
+        inference = {"test": "Fisher exact (2x2)", "statistic": None, "odds_ratio": fi.get("odds_ratio"),
+                     "p_value": fi.get("p_value"), "alpha": alpha, "decision": fi.get("decision"),
+                     "chi_square_reference": {"statistic": chi.get("statistic"), "p_value": chi.get("p_value"),
+                                              "min_expected": chi.get("min_expected")}}
+        chosen = "Fisher exact"
+        primary = _primary_effect("cramers_v", cv, f"association between {row_var} and {col_var}")
+        effect_sizes = {"primary": primary,
+                        "all": {"cramers_v": cv, "odds_ratio": fi.get("odds_ratio"), **orr}}
+        cis = {"primary": _ci_block(f"odds ratio ({row_var} vs {col_var})", alpha, orr.get("ci_low"), orr.get("ci_high")),
+               "all": {"odds_ratio": orr}, "note": "OR 的 95% CI（scipy.stats.contingency.odds_ratio）"}
+        if str(lang).lower() == "en":
+            interp = (f"At alpha={alpha}, the association between {row_var} and {col_var} was "
+                      f"{'statistically significant' if fi.get('p_value') is not None and fi['p_value'] < alpha else 'not statistically significant'} "
+                      f"(Fisher exact, p={_fmt_p(fi.get('p_value'))}; Cramer's V={cv}; OR={fi.get('odds_ratio')}, "
+                      f"95% CI [{orr.get('ci_low')}, {orr.get('ci_high')}]). Association is not causation.")
+        else:
+            interp = (f"在 α={alpha} 下，{row_var} 与 {col_var} 的关联"
+                      f"{'有' if fi.get('p_value') is not None and fi['p_value'] < alpha else '无'}统计学意义"
+                      f"（Fisher 精确检验, p={_fmt_p(fi.get('p_value'))}；Cramér's V={cv}；OR={fi.get('odds_ratio')}，"
+                      f"95% CI [{orr.get('ci_low')}, {orr.get('ci_high')}]）。关联不等于因果。")
+    else:
+        inference = {"test": "chi-square test of independence", "statistic": chi.get("statistic"),
+                     "df": chi.get("dof"), "p_value": chi.get("p_value"), "alpha": alpha,
+                     "decision": st._decision(chi.get("p_value"), alpha), "cramers_v": cv,
+                     "min_expected": chi.get("min_expected"), "expected_lt5_count": chi.get("expected_lt5_count")}
+        if chi.get("warning"):
+            res["warnings"].append(str(chi.get("warning")))
+        chosen = "chi-square"
+        primary = _primary_effect("cramers_v", cv, f"association between {row_var} and {col_var}")
+        effect_sizes = {"primary": primary, "all": {"cramers_v": cv, "chi_square": chi.get("statistic"),
+                                                     "dof": chi.get("dof"), "min_expected": chi.get("min_expected")}}
+        cis = {"all": {"alpha": alpha, "note": "卡方检验/Cramér's V 不报告与 0 可比的参数区间"},
+               "meaning": "分类-分类关联的效应量为 Cramér's V（0 无关联，1 完全关联）"}
+        if k_row == 2 and k_col == 2:
+            arr = tab.to_numpy()
+            orr2 = st.odds_ratio_with_ci(arr, level=1 - alpha)
+            inference["odds_ratio"] = orr2.get("odds_ratio")
+            effect_sizes["all"]["odds_ratio"] = orr2.get("odds_ratio")
+            cis["all"]["odds_ratio"] = orr2
+        if str(lang).lower() == "en":
+            interp = (f"At alpha={alpha}, the association between {row_var} and {col_var} was "
+                      f"{'statistically significant' if chi.get('p_value') is not None and chi['p_value'] < alpha else 'not statistically significant'} "
+                      f"(chi-square={chi.get('statistic')}, df={chi.get('dof')}, p={_fmt_p(chi.get('p_value'))}; "
+                      f"Cramer's V={cv}; min expected count={chi.get('min_expected')}). Association is not causation.")
+        else:
+            interp = (f"在 α={alpha} 下，{row_var} 与 {col_var} 的关联"
+                      f"{'有' if chi.get('p_value') is not None and chi['p_value'] < alpha else '无'}统计学意义"
+                      f"（卡方检验 χ²={chi.get('statistic')}, df={chi.get('dof')}, p={_fmt_p(chi.get('p_value'))}；"
+                      f"Cramér's V={cv}；最小期望频数={chi.get('min_expected')}）。关联不等于因果或方向。")
+    res["inference"] = inference
+    res["effect_sizes"] = effect_sizes
+    res["confidence_intervals"] = cis
+    res["interpretation"] = interp
+    res["trace"].append(f"分类关联：{row_var} × {col_var}（{k_row}×{k_col}），方法={chosen}，Cramér's V={cv}")
+    res["evidence"].append(_ev(f"{chosen}: statistic={inference.get('statistic')}, p={_fmt_p(inference.get('p_value'))}；"
+                               f"Cramér's V={cv}", "result.json", "inference"))
+    charts = []
+    try:
+        p1 = _chart_path(ctx, "contingency_bar.png")
+        st.save_contingency_plot(tab, p1, title=f"{ctx['case_id']}: {row_var} by {col_var}")
+        charts.append(os.path.basename(p1))
+        res["evidence"].append(_ev("列联表堆叠条形图", p1, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"列联图生成失败：{type(e).__name__}: {e}")
+    try:
+        p2 = _chart_path(ctx, "group_counts.png")
+        st.save_group_counts(df[col_var], col_var, p2, title=f"{ctx['case_id']}: counts of {col_var}")
+        charts.append(os.path.basename(p2))
+        res["evidence"].append(_ev("分类频数图", p2, "charts"))
+    except Exception as e:
+        res["warnings"].append(f"频数图生成失败：{type(e).__name__}: {e}")
+    res["charts"] = charts
+    # 敏感性：去重后的列联表；2x2 补充 Fisher 对照
+    variants = [{"name": "primary", "definition": "主分析口径（默认清洗策略）", "n_used": n_used,
+                 "statistic": inference.get("statistic"), "p_value": inference.get("p_value"),
+                 "effect_name": "cramers_v", "effect_value": cv,
+                 "significant": bool(inference.get("p_value") is not None and float(inference["p_value"]) < alpha)}]
+    try:
+        sub_d = sub.drop_duplicates()
+        tab_d = pd.crosstab(sub_d[row_var], sub_d[col_var])
+        chi_d = st.chi_square(tab_d.to_numpy())
+        variants.append({"name": "drop_exact_duplicates", "definition": "删除完全重复行后重算卡方",
+                         "n_used": int(len(sub_d)), "statistic": chi_d.get("statistic"),
+                         "p_value": chi_d.get("p_value"), "effect_name": "cramers_v",
+                         "effect_value": chi_d.get("cramers_v"),
+                         "significant": bool(chi_d.get("p_value") is not None and chi_d["p_value"] < alpha)})
+        if k_row == 2 and k_col == 2 and not use_fisher:
+            fi2 = st.fisher_exact(tab.to_numpy(), alpha=alpha)
+            variants.append({"name": "fisher_reference", "definition": "2×2 表用 Fisher 精确检验作对照",
+                             "n_used": n_used, "statistic": None, "p_value": fi2.get("p_value"),
+                             "effect_name": "odds_ratio", "effect_value": fi2.get("odds_ratio"),
+                             "significant": bool(fi2.get("p_value") is not None and fi2["p_value"] < alpha)})
+        res["sensitivity_analysis"] = _summarize_sensitivity(variants, kind="group")
+    except Exception as e:
+        res["warnings"].append(f"卡方敏感性分析失败：{type(e).__name__}: {e}")
+    return res
+
+
+def _analyze_descriptive(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
+    """仅描述统计/数据质量分析（不做推断检验）。"""
+    alpha = ctx["alpha"]; lang = ctx.get("lang", "zh")
+    res = {"type": "descriptive", "status": "complete", "assumptions": {}, "inference": {},
+           "effect_sizes": {}, "confidence_intervals": {}, "interpretation": "", "charts": [],
+           "evidence": [], "trace": [], "warnings": [], "needs_review": [],
+           "analysis_sample": {}, "sensitivity_analysis": {}}
+    n_total = len(df)
+    num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])]
+    cat_cols = [c for c in df.columns if c not in num_cols]
+    res["analysis_sample"] = {"n_total": int(n_total), "n_used": int(n_total), "n_excluded": 0,
+                              "reasons": {}, "by_type": {"numeric": len(num_cols), "categorical": len(cat_cols)}}
+    res["assumptions"]["design"] = {"type": "descriptive", "n_variables": len(df.columns),
+                                    "n_numeric": len(num_cols), "n_categorical": len(cat_cols)}
+    res["inference"] = {"test": "descriptive statistics (no inferential test)", "decision": "not_applicable",
+                        "alpha": alpha}
+    dm = st.detect_missing(df); dd = st.detect_duplicates(df); osum = st.outlier_summary(df)
+    desc = st.describe(df)
+    top_txt = ""
+    if num_cols and num_cols[0] in desc:
+        d0 = desc[num_cols[0]]
+        top_txt = f"{num_cols[0]}: mean={d0.get('mean')}, SD={d0.get('std')}, median={d0.get('median')} (n={d0.get('n')})"
+    if str(lang).lower() == "en":
+        interp = (f"Descriptive summary of {n_total} records x {len(df.columns)} variables "
+                  f"({len(num_cols)} numeric, {len(cat_cols)} categorical); missing cells={dm.get('n_missing_cells')}, "
+                  f"exact duplicate rows={dd.get('exact_duplicates')}. No inferential test was performed. "
+                  + (f"Example: {top_txt}." if top_txt else ""))
+    else:
+        interp = (f"共 {n_total} 条记录、{len(df.columns)} 个变量（数值 {len(num_cols)} 个、分类 {len(cat_cols)} 个）；"
+                  f"缺失单元格 {dm.get('n_missing_cells')} 个，完全重复行 {dd.get('exact_duplicates')} 行。"
+                  "本分析仅做描述统计与数据质量检查，未做推断检验。"
+                  + (f"示例：{top_txt}。" if top_txt else ""))
+    res["interpretation"] = interp
+    res["trace"].append(f"描述性分析：{n_total} 行 × {len(df.columns)} 列；数值列 {len(num_cols)}，分类列 {len(cat_cols)}")
+    res["evidence"].append(_ev(f"数据质量：缺失 {dm.get('n_missing_cells')} 格，完全重复 {dd.get('exact_duplicates')} 行",
+                               "result.json", "data_quality"))
+    res["evidence"].append(_ev("描述统计见 result.json:descriptive / data_dictionary", "result.json", "descriptive"))
+    charts = []
+    for c in cat_cols[:2]:
+        try:
+            p = _chart_path(ctx, f"group_counts_{_safe_name(c)}.png")
+            st.save_group_counts(df[c], c, p, title=f"{ctx['case_id']}: counts of {c}")
+            charts.append(os.path.basename(p))
+            res["evidence"].append(_ev(f"分类频数图 {c}", p, "charts"))
+        except Exception as e:
+            res["warnings"].append(f"频数图生成失败：{type(e).__name__}: {e}")
+    for c in num_cols[:3]:
+        try:
+            p = _chart_path(ctx, f"distribution_{_safe_name(c)}.png")
+            st.save_distribution(df[c], c, p, title=f"{ctx['case_id']}: distribution of {c}")
+            charts.append(os.path.basename(p))
+            res["evidence"].append(_ev(f"分布图 {c}（直方图+KDE）", p, "charts"))
+        except Exception as e:
+            res["warnings"].append(f"分布图生成失败：{type(e).__name__}: {e}")
+    res["charts"] = charts
+    res["sensitivity_analysis"] = {}
+    return res
+
+
 def _analyze_spec(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
     atype = spec.get("analysis_type")
     if not atype:
@@ -1015,13 +1775,21 @@ def _analyze_spec(df: pd.DataFrame, spec: dict, ctx: dict) -> dict:
         elif spec.get("y") and spec.get("x_cols"):
             atype = "regression"
         elif spec.get("group") and spec.get("target"):
-            atype = "group_comparison"
+            tgt = spec.get("target")
+            if tgt in df.columns and not pd.api.types.is_numeric_dtype(df[tgt]):
+                atype = "chi_square"
+            else:
+                atype = "group_comparison"
         else:
             atype = "group_comparison"   # 交给 _analyze_group 做启发式
     if atype == "correlation":
         return _analyze_correlation(df, spec, ctx)
     if atype == "regression":
         return _analyze_regression(df, spec, ctx)
+    if atype in ("chi_square", "chisquare", "chi2", "chi_squared", "categorical"):
+        return _analyze_chisq(df, spec, ctx)
+    if atype in ("descriptive", "description", "summary", "eda", "data_quality"):
+        return _analyze_descriptive(df, spec, ctx)
     return _analyze_group(df, spec, ctx)
 
 
@@ -1034,12 +1802,18 @@ def _norm_type(a):
         return None
     s = str(a).strip().lower().replace("-", "_").replace(" ", "_")
     if s in ("group", "compare", "comparison", "group_comparison", "group_comparisons", "anova",
-             "t_test", "ttest", "两组比较", "组间比较", "分组比较"):
+             "t_test", "ttest", "paired", "paired_t", "paired_comparison", "两组比较", "组间比较", "分组比较"):
         return "group_comparison"
     if s in ("corr", "correlation", "association", "相关", "相关分析"):
         return "correlation"
     if s in ("reg", "regression", "ols", "linear_regression", "linear", "回归", "线性回归"):
         return "regression"
+    if s in ("chi_square", "chisquare", "chi2", "chi_squared", "categorical", "contingency",
+             "卡方", "卡方检验", "列联表"):
+        return "chi_square"
+    if s in ("descriptive", "description", "summary", "summary_stats", "eda", "data_quality",
+             "描述", "描述统计", "数据质量"):
+        return "descriptive"
     return s
 
 
@@ -1066,10 +1840,20 @@ def _spec_from_cfg(cfg: dict) -> dict:
         xs = _csv_list(xs)
     if isinstance(xs, list):
         spec["x_cols"] = [str(c) for c in xs]
+    paired = cfg.get("paired")
+    design = str(cfg.get("design") or "").lower()
+    if paired or design in ("paired", "repeated", "repeated_measures", "within"):
+        spec["paired"] = True
+    spec["subject"] = _first(("subject", "subject_column", "subject_col", "subject_id", "id_column", "受试者"))
+    inter = cfg.get("interactions") or cfg.get("interaction_terms")
+    if isinstance(inter, str):
+        inter = _csv_list(inter)
+    if isinstance(inter, list):
+        spec["interactions"] = [str(x) for x in inter]
     return spec
 
 
-def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame) -> tuple[list, bool]:
+def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame, task_text: str | None = None) -> tuple[list, bool]:
     raw = raw or {}
     specs: list[dict] = []
     text_inferred = False
@@ -1101,32 +1885,54 @@ def _collect_specs(case: dict, raw: dict, args, df: pd.DataFrame) -> tuple[list,
         s0["y"] = args.y_col
     if args.x_cols:
         s0["x_cols"] = _csv_list(args.x_cols)
+    if getattr(args, "paired", False):
+        s0["paired"] = True
+    if getattr(args, "subject_col", None):
+        s0["subject"] = args.subject_col
+    if getattr(args, "interactions", None):
+        s0["interactions"] = _csv_list(args.interactions)
 
     # 任务文本解析：补类型与列（仅在 case.json/CLI 未提供时）
-    task_text = (case.get("task") or raw.get("task") or raw.get("question")
-                 or raw.get("description") or raw.get("prompt") or "")
+    if task_text is None:
+        task_text = (case.get("task") or raw.get("task") or raw.get("question")
+                     or raw.get("description") or raw.get("prompt") or "")
     if task_text:
         hints = _parse_task_hints(task_text, df)
-        multi_target_done = False
+        multi_done = False
         # 组间比较且任务文本提到多个数值列、未指定 target：逐列各做一个分析（最多 6 个）
         if (hints.get("type") == "group_comparison" and not s0.get("target") and not args.target_col
-                and not s0.get("analysis_type")):
+                and not s0.get("analysis_type") and not hints.get("paired")):
             mn = [c for c in hints.get("mentioned", [])
                   if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
-                  and not pd.api.types.is_bool_dtype(df[c])]
+                  and not pd.api.types.is_bool_dtype(df[c]) and not _looks_like_id(df, c)]
             gcol = s0.get("group") or hints.get("group")
             if len(mn) >= 2 and gcol:
                 specs = [{"analysis_type": "group_comparison", "group": gcol, "target": t,
                           "label": f"target_{_safe_name(t)}", "_from_task_text": True} for t in mn[:6]]
                 s0 = specs[0]
                 text_inferred = True
-                multi_target_done = True
-        if not multi_target_done:
+                multi_done = True
+        # 相关分析且任务文本提到 >=3 个数值列（未指定 x/y）：对数值列做两两相关（最多 6 对）
+        if (hints.get("type") == "correlation" and len(hints.get("mentioned", [])) >= 3
+                and not s0.get("x") and not s0.get("y") and not args.x_col and not args.y_col
+                and not s0.get("analysis_type")):
+            mn = [c for c in hints.get("mentioned", [])
+                  if c in df.columns and pd.api.types.is_numeric_dtype(df[c])
+                  and not pd.api.types.is_bool_dtype(df[c]) and not _looks_like_id(df, c)]
+            pairs = [(mn[i], mn[j]) for i in range(len(mn)) for j in range(i + 1, len(mn))]
+            if pairs:
+                specs = [{"analysis_type": "correlation", "x": x, "y": y,
+                          "label": f"corr_{_safe_name(x)}_vs_{_safe_name(y)}", "_from_task_text": True}
+                         for x, y in pairs[:6]]
+                s0 = specs[0]
+                text_inferred = True
+                multi_done = True
+        if not multi_done:
             if not s0.get("analysis_type") and hints.get("type"):
                 s0["analysis_type"] = hints["type"]
                 s0["_from_task_text"] = True
                 text_inferred = True
-            for k in ("group", "target", "x", "y", "x_cols"):
+            for k in ("group", "target", "x", "y", "x_cols", "paired", "subject"):
                 if not s0.get(k) and hints.get(k):
                     s0[k] = hints[k]
                     if s0.get("analysis_type"):
@@ -1162,7 +1968,15 @@ def run(args) -> int:
     case = st.load_case(args.case)
     input_dir = args.input_dir or os.path.dirname(os.path.abspath(args.case))
     raw = case.get("raw") or {}
-    case_id = args.case_id or case.get("case_id") or os.path.splitext(os.path.basename(args.case))[0]
+    task_md = _read_task_md(input_dir, case, raw)
+    task_parts = [case.get("task"), raw.get("task"), raw.get("question"), raw.get("description"),
+                  raw.get("prompt"), task_md]
+    task_text = "\n".join(str(x) for x in task_parts if isinstance(x, str) and x.strip())
+    lang = str(getattr(args, "lang", "auto") or "auto").lower()
+    if lang not in ("zh", "en"):
+        lang = st.detect_language(task_text)
+    case_id = (args.case_id or case.get("case_id") or _parse_case_id_from_text(task_text)
+               or os.path.splitext(os.path.basename(args.case))[0])
     trace: list[str] = []
     warnings: list[str] = []
     needs_review: list[str] = []
@@ -1187,7 +2001,8 @@ def run(args) -> int:
         return 2
 
     try:
-        df, data_meta, load_warns = _load_data(data_path, raw, overrides={"table": args.table, "sql": args.sql})
+        df, data_meta, load_warns = _load_data(data_path, raw, overrides={"table": args.table, "sql": args.sql},
+                                               task_text=task_text)
     except Exception as e:
         res = st.build_result(case_id, status="failed",
                               input_meta={"data_file": data_path},
@@ -1222,8 +2037,10 @@ def run(args) -> int:
         df.to_csv(raw_snapshot_path, index=False, encoding="utf-8-sig")
         data_meta["raw_snapshot"] = raw_snapshot_path
         data_meta["raw_rows"] = int(n_rows)
-        evidence.append(_ev(f"清洗前原始快照 raw_snapshot.csv（{n_rows} 行）；源文件 sha256={data_meta.get('data_sha256')}",
-                            raw_snapshot_path, "raw_snapshot.csv / input.data_sha256"))
+        data_meta["raw_snapshot_sha256"] = _sha256_file(raw_snapshot_path)
+        evidence.append(_ev(f"清洗前原始快照 raw_snapshot.csv（{n_rows} 行）；源文件 sha256={data_meta.get('data_sha256')}，"
+                            f"快照 sha256={data_meta.get('raw_snapshot_sha256')}",
+                            raw_snapshot_path, "raw_snapshot.csv / input.data_sha256 / input.raw_snapshot_sha256"))
     except Exception as e:
         warnings.append(f"原始快照写出失败：{type(e).__name__}: {e}")
 
@@ -1268,6 +2085,31 @@ def run(args) -> int:
     if args.outlier_columns:
         clean_kwargs["outliers_columns"] = _csv_list(args.outlier_columns)
         clean_kwargs["outlier_action"] = args.outlier_action
+    # 任务文本驱动的显式清洗（仅在用户未显式传参时）：任务明确要求去重/说明缺失编码
+    task_auto_notes: list[str] = []
+    tl = task_text.lower()
+    if (not clean_kwargs.get("drop_exact_duplicates") and dups["exact_duplicates"] > 0
+            and any(k in tl for k in ("remove duplicate", "drop duplicate", "deduplicate", "delete duplicate",
+                                      "duplicates removed", "删除重复", "去重", "剔除重复", "排除重复"))):
+        clean_kwargs["drop_exact_duplicates"] = True
+        task_auto_notes.append("任务文本要求去重 → 启用 drop_exact_duplicates")
+    if (not clean_kwargs.get("numeric_sentinels") and missing["numeric_sentinel_candidates"]
+            and any(k in tl for k in ("-999", "-9999", "missing code", "missing value code", "sentinel",
+                                      "缺失编码", "异常编码", "编码为缺失", "视为缺失"))):
+        vals = set()
+        for _col, hits in missing["numeric_sentinel_candidates"].items():
+            for k in (hits or {}).keys():
+                try:
+                    vals.add(float(k))
+                except Exception:
+                    pass
+        if vals:
+            clean_kwargs["numeric_sentinels"] = sorted(vals)
+            task_auto_notes.append("任务文本提到缺失编码 → 转换数值哨兵 " + ", ".join(str(v) for v in sorted(vals)))
+    if task_auto_notes:
+        data_quality["task_driven_cleaning"] = task_auto_notes
+        trace.extend(task_auto_notes)
+        warnings.append("已按任务文本自动执行清洗：" + "；".join(task_auto_notes) + "（详见 change_log）")
 
     cleaned, change_log = st.clean_table(df, **clean_kwargs)
     data_quality["change_log"] = change_log
@@ -1282,8 +2124,10 @@ def run(args) -> int:
     evidence.append(_ev(f"清洗后保存 {len(df)} 行到 cleaned_data.csv；change_log 共 {len(change_log)} 条",
                         cleaned_path, "cleaned_data.csv / result.json:change_log"))
 
-    units = raw.get("units") if isinstance(raw.get("units"), dict) else None
-    if units is None and any(str(c).lower() in ("unit", "units", "单位") for c in df.columns):
+    units = _infer_units(df, raw, task_text)
+    if units:
+        trace.append("单位推断：" + "; ".join(f"{k}={v}" for k, v in units.items()))
+    if any(str(c).lower() in ("unit", "units", "单位") for c in df.columns):
         ucol = [c for c in df.columns if str(c).lower() in ("unit", "units", "单位")][0]
         try:
             uvals = [str(x) for x in pd.Series(df[ucol]).dropna().astype(str).unique().tolist()[:5]]
@@ -1304,7 +2148,10 @@ def run(args) -> int:
     env_path = os.path.join(args.out, "environment.json")
     try:
         env_doc = {**env, "alpha": alpha, "case": os.path.abspath(args.case),
-                   "data_file": os.path.abspath(data_path), "case_id": case_id}
+                   "data_file": os.path.abspath(data_path), "case_id": case_id,
+                   "language": lang, "platform": platform.platform(), "system": platform.system(),
+                   "machine": platform.machine(), "argv": list(sys.argv), "cwd": os.getcwd(),
+                   "bootstrap": {"n_boot": 2000, "ci_method": "percentile bootstrap", "seed": args.seed}}
         with open(env_path, "w", encoding="utf-8") as fh:
             json.dump(st._sanitize_json(env_doc), fh, ensure_ascii=False, indent=2, default=str)
     except Exception as e:
@@ -1317,25 +2164,27 @@ def run(args) -> int:
         warnings.append(f"reproduce.py 写出失败：{type(e).__name__}: {e}")
 
     # ---------------- 分析（每个分析独立异常保护） ----------------
-    specs, text_inferred = _collect_specs(case, raw, args, df)
+    specs, text_inferred = _collect_specs(case, raw, args, df, task_text=task_text)
     if text_inferred:
-        note = "分析类型/变量由任务文本（task/question）识别，需人工核对"
-        trace.append(note)
-        needs_review.append(note)
+        trace.append(_L(lang, "分析类型/变量由任务文本（task/question）识别，需人工核对",
+                        "analysis type/variables inferred from task text; please verify"))
+        needs_review.append(_L(lang, "分析类型/变量由任务文本（task/question）识别，需人工核对",
+                               "analysis type/variables inferred from task text; please verify"))
 
     analyses: list[dict] = []
     for i, spec in enumerate(specs):
         label = spec.get("label") or (f"analysis_{i + 1}" if len(specs) > 1 else "primary")
         spec["label"] = label
         ctx = {"alpha": alpha, "seed": args.seed, "out": args.out, "case_id": case_id,
-               "raw": raw, "chart_prefix": "" if len(specs) == 1 else f"{label}_"}
+               "raw": raw, "lang": lang, "chart_prefix": "" if len(specs) == 1 else f"{label}_"}
         try:
             ares = _analyze_spec(df, spec, ctx)
         except Exception as e:
             ares = {"type": spec.get("analysis_type") or "unknown", "status": "partial",
                     "assumptions": {}, "inference": {"test": "error", "error": f"{type(e).__name__}: {e}"},
                     "effect_sizes": {}, "confidence_intervals": {},
-                    "interpretation": "分析过程出现异常，已保留数据质量与描述统计结果；请查看 warnings 后重跑。",
+                    "interpretation": _L(lang, "分析过程出现异常，已保留数据质量与描述统计结果；请查看 warnings 后重跑。",
+                                         "The analysis raised an error; data quality and descriptive results are preserved. See warnings and rerun."),
                     "charts": [], "evidence": [], "trace": [f"异常：{type(e).__name__}: {e}"],
                     "warnings": [f"分析过程出现异常：{type(e).__name__}: {e}"], "needs_review": [],
                     "analysis_sample": {}, "sensitivity_analysis": {}}
@@ -1353,12 +2202,33 @@ def run(args) -> int:
 
     primary = analyses[0] if analyses else {}
     if len(analyses) > 1:
-        interpretation = "；".join(f"[{a.get('label')}] {a.get('interpretation')}" for a in analyses)
+        sep = "; " if lang == "en" else "；"
+        interpretation = sep.join(f"[{a.get('label')}] {a.get('interpretation')}" for a in analyses)
     else:
         interpretation = primary.get("interpretation") or (
-            "" if status == "complete" else "分析过程出现异常，已保留数据质量与描述统计结果；请查看 warnings 后重跑。")
+            "" if status == "complete" else _L(lang, "分析过程出现异常，已保留数据质量与描述统计结果；请查看 warnings 后重跑。",
+                                                "The analysis raised an error; data quality and descriptive results are preserved. See warnings and rerun."))
     if not interpretation:
-        interpretation = "已完成数据质量检查与描述统计；未识别到可执行的推断分析（见 needs_human_review）。"
+        interpretation = _L(lang, "已完成数据质量检查与描述统计；未识别到可执行的推断分析（见 needs_human_review）。",
+                            "Data quality checks and descriptive statistics are complete; no inferential analysis was identified (see needs_human_review).")
+
+    # 跨分析多重性（>=2 个有 p 值的检验时，报告 Holm 校正后的 p）
+    multiplicity = None
+    if len(analyses) > 1:
+        tests = []
+        for a in analyses:
+            pv = (a.get("inference") or {}).get("p_value")
+            if pv is not None:
+                try:
+                    tests.append({"id": a.get("label"), "p_value": float(pv)})
+                except Exception:
+                    pass
+        if len(tests) >= 2:
+            adj = st.adjust_pvalues([t["p_value"] for t in tests], "holm")
+            multiplicity = {"method": "holm", "n_tests": len(tests),
+                            "tests": [{"id": t["id"], "p_raw": adj["p_raw"][i], "p_adjusted": adj["p_adjusted"][i]}
+                                      for i, t in enumerate(tests)],
+                            "note": "多个子分析做了 m 次检验：报告 Holm 校正后 p 供参考；主分析结论仍按各分析假设与效应量解读。"}
 
     # 去重（保持顺序）
     def _uniq(seq):
@@ -1372,6 +2242,7 @@ def run(args) -> int:
     needs_review = _uniq(needs_review)
 
     report_path = os.path.join(args.out, "report.md")
+    summary_path = os.path.join(args.out, "result_summary.json")
     result = st.build_result(
         case_id, status=status,
         input_meta={"case": args.case, "case_found": case.get("found"), "data_file": data_path, **data_meta},
@@ -1385,15 +2256,27 @@ def run(args) -> int:
                          "skill_dir": HERE, "cleaned_data_path": cleaned_path,
                          "log_path": os.path.join(args.out, "run.log"),
                          "report_path": report_path, "environment_json": env_path,
-                         "data_dictionary_path": dd_path, "raw_snapshot": raw_snapshot_path},
-        uncertainty=["自动分析的类型/列选择由启发式推断，需人工核对（见 decision_trace）"] if status == "partial" else [],
+                         "data_dictionary_path": dd_path, "raw_snapshot": raw_snapshot_path,
+                         "summary_path": summary_path, "bootstrap": {"n_boot": 2000, "seed": args.seed}},
+        uncertainty=([_L(lang, "自动分析的类型/列选择由启发式推断，需人工核对（见 decision_trace）",
+                         "analysis type/column choice was inferred heuristically; please verify (see decision_trace)")]
+                     if status == "partial" else []),
         warnings=warnings, needs_human_review=needs_review,
     )
+    result["language"] = lang
     result["analysis_sample"] = primary.get("analysis_sample") or {}
     result["sensitivity_analysis"] = primary.get("sensitivity_analysis") or {}
     result["data_dictionary"] = data_dictionary
     result["cleaning_rules"] = data_quality.get("cleaning_rules", [])
     result["charts_detail"] = _charts_detail(charts)
+    result["needs_unit_confirmation"] = [
+        c for c, info in data_dictionary.items()
+        if isinstance(info, dict) and info.get("role") in ("numeric", "categorical_numeric") and not info.get("unit")]
+    if multiplicity:
+        result["multiplicity_across_analyses"] = multiplicity
+        result.setdefault("uncertainty", []).append(_L(
+            lang, f"多个子分析共做了 {multiplicity['n_tests']} 次检验，Holm 校正后 p 见 multiplicity_across_analyses。",
+            f"{multiplicity['n_tests']} tests across sub-analyses; Holm-adjusted p-values are in multiplicity_across_analyses."))
     if len(analyses) > 1:
         result["subanalyses"] = [
             {"id": a.get("label"), "type": a.get("type"), "status": a.get("status"),
@@ -1409,6 +2292,10 @@ def run(args) -> int:
     result["generated_at"] = datetime.now(timezone.utc).isoformat()
 
     contract = case.get("output_contract")
+    contract_source = "case.json"
+    if contract is None:
+        contract = _parse_contract_from_text(task_text)
+        contract_source = "task.md" if contract is not None else None
     if contract is not None:
         cc = st.ensure_contract_fields(result, contract)
         mapped_keys: list[str] = []
@@ -1420,14 +2307,17 @@ def run(args) -> int:
             if mapped_keys:
                 trace.append("output_contract 别名/关键词映射：" + ", ".join(mapped_keys))
             cc = st.ensure_contract_fields(result, contract)
+        cc["source"] = contract_source
         result["contract_check"] = cc
         result["contract_alias_filled"] = mapped_keys
         if cc.get("missing"):
             for f in cc["missing"]:
                 result.setdefault(f, None)
-            result["warnings"].append("output_contract 缺失字段已置 null 占位：" + ", ".join(cc["missing"]))
+            result["warnings"].append(_L(lang, "output_contract 缺失字段已置 null 占位：" + ", ".join(cc["missing"]),
+                                         "missing output_contract fields set to null: " + ", ".join(cc["missing"])))
             result["status"] = "partial"
-            result["needs_human_review"].append("请补齐 output_contract 中为 null 的字段")
+            result["needs_human_review"].append(_L(lang, "请补齐 output_contract 中为 null 的字段",
+                                                   "fill the contract fields that are null"))
     else:
         result["contract_check"] = {"checked": False, "present": None, "missing": [],
                                     "note": "no output_contract supplied"}
@@ -1452,6 +2342,14 @@ def run(args) -> int:
         except Exception as e:
             result["warnings"].append(f"report.md 生成失败：{type(e).__name__}: {e}")
             st.write_result(result, os.path.join(args.out, "result.json"))
+    try:
+        summary = _build_result_summary(result)
+        with open(summary_path, "w", encoding="utf-8") as f:
+            json.dump(st._sanitize_json(summary), f, ensure_ascii=False, indent=2, default=str)
+        result["evidence"].append(_ev("精简摘要 result_summary.json（便于快速阅读/展示）", summary_path,
+                                      "result_summary.json"))
+    except Exception as e:
+        result["warnings"].append(f"result_summary.json 写出失败：{type(e).__name__}: {e}")
     with open(os.path.join(args.out, "run.log"), "w", encoding="utf-8") as f:
         f.write("\n".join(result.get("decision_trace", [])) + "\n")
     print(json.dumps({"status": result["status"], "case_id": case_id, "out": args.out,
@@ -1469,7 +2367,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--table", default=None, help="SQLite 表名（多表时指定）")
     p.add_argument("--sql", default=None, help="SQLite 只读 SQL 查询（优先于表名）")
     p.add_argument("--case-id", default=None)
-    p.add_argument("--analysis", default=None, choices=["group_comparison", "correlation", "regression"])
+    p.add_argument("--analysis", default=None,
+                   choices=["group_comparison", "correlation", "regression", "chi_square", "descriptive"])
+    p.add_argument("--paired", action="store_true", help="配对设计（需两个条件/组别；可配合 --group-col/--target-col）")
+    p.add_argument("--subject-col", default=None, help="配对设计的受试者 ID 列")
+    p.add_argument("--interactions", default=None, help="回归交互项，逗号分隔，如 x1*x2")
+    p.add_argument("--lang", default="auto", choices=["auto", "zh", "en"], help="结果/报告语言（默认按任务文本自动）")
     p.add_argument("--alpha", type=float, default=0.05, help="显著性水平（默认 0.05）")
     p.add_argument("--group-col", default=None)
     p.add_argument("--target-col", default=None)
