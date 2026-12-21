@@ -12,7 +12,7 @@
 
 ## 好作品
 
-**入口**：`SKILL.md`（YAML frontmatter 声明 `name` 与 `description`，描述含中英文触发词；v2.0 压缩为约 12 KB 的最短可执行路径：5 步入口、支持类型表、10 条硬性规则、七类情形索引、方法决策表、输出清单、异常处理速查、提交前自查清单、命令示例；详细口径下沉到 `references/` 与 `docs/`）。
+**入口**：`SKILL.md`（YAML frontmatter 声明 `name` 与 `description`，描述含中英文触发词；v2.0 压缩为约 13 KB 的最短可执行路径：5 步入口、支持类型表、10 条硬性规则、七类情形索引、方法决策表、输出清单、异常处理速查、提交前自查清单、命令示例；详细口径下沉到 `references/` 与 `docs/`）。
 
 **依赖资源**：
 - `references/stats_toolkit.py` —— 可直接 `import` 的 Python 统计引擎：
