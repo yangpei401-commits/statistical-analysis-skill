@@ -666,7 +666,7 @@
     "敏感性分析：primary: n=36, p=2.92e-19; drop_exact_duplicates: n=34, p=1.05e-17; winsorize_target_1.5iqr: n=36, p=2.92e-19; exclude_outliers_1.5iqr: n=36, p=2.92e-19",
     "[primary] 分析类型：group_comparison"
   ],
-  "generated_at": "2026-12-21T11:04:54.245584+00:00",
+  "generated_at": "2026-12-21T11:27:12.834529+00:00",
   "contract_check": {
     "checked": true,
     "present": true,
