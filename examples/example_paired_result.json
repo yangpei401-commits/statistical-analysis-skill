@@ -489,7 +489,7 @@
     "[primary] 分析类型：group_comparison",
     "output_contract 别名/关键词映射：confidence_interval, effect_size, n_pairs, p_value, statistical_test_used"
   ],
-  "generated_at": "2026-12-21T11:04:44.359555+00:00",
+  "generated_at": "2026-12-21T11:26:56.957374+00:00",
   "statistical_test_used": "paired t",
   "effect_size": 1.9505,
   "p_value": 3.13e-05,
