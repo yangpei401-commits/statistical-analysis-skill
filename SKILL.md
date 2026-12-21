@@ -114,7 +114,7 @@ description: 科研数据统计分析与结果解读。当任务需要对科研�
 
 - `references/stats_toolkit.py`：统计引擎（清洗、描述、数据字典/异常值汇总、假设检验、t/Welch/配对/Mann-Whitney/Wilcoxon/ANOVA/Kruskal-Wallis/Friedman/重复测量/卡方/Fisher/OR、Holm/BH、相关、OLS（HC3/Cook/VIF/交互项）、效应量/CI、后验、绘图（含 CJK 回退）、18 项审计、契约映射、中/英报告）。
 - `references/run_case.py`：一键入口（语言自适应、任务文本/`task.md` 契约、自动清洗/选表、多子分析、跨分析校正、全部交付物）；`audit_result.py`、`render_report.py`、`output-schema.md`。
-- `examples/`（分组、回归、SQLite、配对、卡方，合成示意）、`docs/`、`benchmark/`、`tests/`（46 项）。
+- `examples/`（分组、回归、SQLite、配对、卡方，合成示意）、`docs/`、`benchmark/`、`tests/`（49 项）。
 
 ```bash
 python <SKILL_DIR>/references/run_case.py --case /input/case.json --input-dir /input --out /app/output
