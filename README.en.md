@@ -4,7 +4,7 @@ An Agent Skill (v2.0.0) for research data analysis: clean messy data (missing va
 
 ## What it covers
 
-- **Cleaning**: missing-value and numeric sentinel detection, IQR/MAD outlier flagging (flag-only by default), exact/primary-key duplicate detection, full `change_log`; task-driven dedup/sentinel conversion only when the task text explicitly asks for it.
+- **Cleaning**: missing-value and numeric sentinel detection, IQR/MAD outlier flagging (flag-only by default), exact/primary-key duplicate detection, full `change_log`; task-driven dedup/sentinel conversion only when the task text explicitly asks for it. Requires `openpyxl` for Excel input (missing package is recorded and handled gracefully; CSV/TSV/SQLite unaffected).
 - **Descriptives & dictionary**: n / mean / SD / median / quantiles / skewness / kurtosis / units; per-column data dictionary with `unit_confirmed`; `needs_unit_confirmation`.
 - **Assumption checks**: Shapiro-Wilk (D'Agostino K² for n>5000), Levene/Bartlett, design structure, chi-square expected-frequency check; paired difference normality.
 - **Tests**: Student/Welch t, paired t, Wilcoxon signed-rank, Mann-Whitney U, one-way ANOVA + Tukey HSD, Kruskal-Wallis + Dunn (Holm), Friedman, repeated-measures ANOVA, chi-square, Fisher exact, odds ratio + CI.
@@ -43,7 +43,7 @@ python references/run_case.py --case examples/paired_case.json --out out/
 python references/run_case.py --case examples/chi_square_case.json --out out/
 ```
 
-Run tests: `python -m unittest discover -s tests -v` (42 tests, synthetic data only). CI: `.github/workflows/tests.yml` (identical mirror at `ci/tests.yml` in the public repo; it activates when pushed with git).
+Run tests: `python -m unittest discover -s tests -v` (46 tests, synthetic data only). CI: `.github/workflows/tests.yml` (identical mirror at `ci/tests.yml` in the public repo; it activates when pushed with git).
 
 ## Outputs (`/app/output`)
 
