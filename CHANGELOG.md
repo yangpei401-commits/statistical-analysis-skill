@@ -16,7 +16,7 @@
 - **自审扩展到 18 项**：新增 `effect_size_range`（r/R²/ω²/η²/ε²/Cramér's V ∈ [0,1]，相关系数/秩双列相关 ∈ [-1,1]）、`regression_ci_consistency`、`posthoc_p_consistent`、`interpretation_present`；描述统计与卡方按设计豁免；卡方检查期望频数假设。
 - **输出增强**：新增精简摘要 `result_summary.json`（主结果/效应量/CI/稳健性/自审/产物）、`input.raw_snapshot_sha256`、`environment.json` 记录 OS/平台/架构/argv/cwd/bootstrap；`reproduce.py` 支持 `--out`/`--check`/`--run-case` 与 Skill 路径回退（`STAT_SKILL_DIR`），`--check` 比对核心数值字段；中文报告新增「8. 图表与选择理由」「10. 跨分析多重性」，重排自审/证据编号。
 - **文档与仓库文件**：`SKILL.md` 压缩为约 13 KB 的最短可执行路径（支持类型表、10 条硬规则、决策表、输出契约、异常速查、命令示例）；`README.md` 重写并新增 `README.en.md`、`requirements.txt`、`.gitignore`、`.github/workflows/tests.yml`；`SUBMISSION.md`、`output-schema.md`、`docs/` 同步 v2.0。
-- **测试与示例**：新增 14 项单元/边界测试（英文报告、描述模式、配对、卡方、多变量相关、`task.md` 契约与 `case_id`、任务驱动去重、SQLite 自动选表、`reproduce.py --check`、HC3/交互项、语言检测、新审计项、回归增强、英文报告渲染），共 42 项；新增 `examples/` 配对与卡方示例（`toy_paired.csv`、`paired_case.json`、`example_paired_result.json`、`toy_chisq.csv`、`chi_square_case.json`、`example_chisq_result.json`）；run_case 自检 21 项、引擎自检 37 项全部通过。
+- **测试与示例**：新增 18 项单元/边界测试（英文报告、描述模式、配对、卡方、多变量相关、`task.md` 契约与 `case_id`、任务驱动去重、SQLite 自动选表、`reproduce.py --check`、HC3/交互项、语言检测、新审计项、回归增强、英文报告渲染、SQLite 只读 SQL 拒绝、`--no-report` 与 CLI 覆盖、大样本性能与 D'Agostino 分支、无 openpyxl 时 Excel 优雅失败/存在时往返读取），共 46 项；新增 `examples/` 配对与卡方示例（`toy_paired.csv`、`paired_case.json`、`example_paired_result.json`、`toy_chisq.csv`、`chi_square_case.json`、`example_chisq_result.json`）；run_case 自检 22 项（含带空格路径、不同 cwd、`PYTHONIOENCODING=ascii`、`MPLBACKEND=Agg` 的环境模拟与 `reproduce.py --check`）、引擎自检 37 项全部通过；`requirements.txt` 增加 `openpyxl`（Excel 读取）、`README.en.md`、`.gitignore`、`.github/workflows/tests.yml`（仓库镜像 `ci/tests.yml`）。
 
 ## 1.4.0 (2026-12-16)
 
