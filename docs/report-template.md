@@ -1,7 +1,7 @@
 # 统计分析报告模板
 
-> `run_case.py` 会自动由 `result.json` 生成 `report.md`（结构与本模板一致）。
-> 手工撰写或改写时复制以下模板，并把每个占位符替换为 `result.json` 中对应字段的真实内容。
+> `run_case.py` 会自动由 `result.json` 生成 `report.md`（中文结构 1–11 与本模板对应；英文任务自动渲染为 `# Statistical Analysis Report: <case_id>`，章节同名英文）。
+> 手工撰写或改写时复制以下模板，并把每个占位符替换为 `result.json` 中对应字段的真实内容；语言跟随任务（英文任务用英文）。
 
 ## 1. 结论摘要
 
@@ -50,24 +50,36 @@
 | winsorize | | | | | |
 | exclude_outliers | | | | | |
 
-## 8. 一致性自审
+## 8. 图表与选择理由
+
+| 文件 | 图型 | 用途 | 选择理由 |
+|-|-|-|-|
+| | | | |
+
+## 9. 一致性自审
 
 `consistency_checks.overall`=______（pass=__, warn=__, fail=__）；fail 项：______
 
-## 9. 局限性
+## 10. 跨分析多重性
+
+（多个子分析时）方法 ______，共 ____ 个检验；校正后 p 见 `multiplicity_across_analyses`。
+
+## 11. 局限性
 
 - 数据来源与抽样方式的限制：______
 - 未纳入模型的混杂因素：______
 - 缺失/重复/异常处理口径的假设：______
 - 超出本 Skill 范围的部分（如因果推断、外部验证）：______
 
-## 10. 需要人工确认
+## 需要人工确认
 
 - ______（`needs_human_review` 列表）
 - ______（`warnings` 列表）
+- ______（`needs_unit_confirmation` 缺单位的数值列）
 
-## 11. 复现
+## 复现
 
-- 种子：____；Python 与包版本：见 `reproducibility.packages`
-- 脚本：`references/run_case.py`；清洗后数据：`cleaned_data.csv`；日志：`run.log`
+- 种子：____；Python 与包版本：见 `reproducibility.packages` / `environment.json`
+- 脚本：`references/run_case.py`；复现入口：`reproduce.py`（`--check` 比对核心数值）；清洗后数据：`cleaned_data.csv`；原始快照：`raw_snapshot.csv`（`input.data_sha256`、`input.raw_snapshot_sha256`）；日志：`run.log`
+- 报告与摘要：`report.md`、`result_summary.json`；数据字典：`data_dictionary.md`
 - 证据定位：见 `evidence`（claim → source → location）
