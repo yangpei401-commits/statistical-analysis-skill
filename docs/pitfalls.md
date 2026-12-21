@@ -22,10 +22,12 @@
 | 15 | 95% CI 说成"95% 个体范围" | 误解区间含义 | `confidence_intervals.meaning` 写明参数估计区间 | `_ci_block` |
 | 16 | p 值舍入成 0.0 / 输出 NaN JSON | 数值失真、解析失败 | 极小 p 用科学计数法；严格 JSON（NaN/inf→null） | `json_finite` / `write_result` |
 | 17 | 单位/口径不明（μg vs mg、ng/mL） | 数值差 1000 倍 | 数据字典 + 单位列检测；`descriptive.unit` | `descriptive` / `input` |
-| 18 | SQLite 多表取错表 / 忽略 NULL 语义 | 分析对象错误 | `PRAGMA table_info`、多表清单与 `table`/`sql` 指定 | `sqlite_schema` / `run_case --table/--sql` |
+| 18 | SQLite 多表取错表 / 忽略 NULL 语义 | 分析对象错误 | `PRAGMA table_info`、多表清单、任务词汇自动选表 + 警告、`table`/`sql` 显式指定（SQL 只读校验） | `sqlite_schema` / `run_case --table/--sql` |
+| 19 | 2×2 表期望频数 <5 仍用卡方近似 / 卡方差值百分比当效应量 | p 值失真、关联大小无量化 | 2×2 且期望频数 <5 改 Fisher 精确 + OR 及 95% CI；其余卡方 + Cramér's V；记录 `expected_frequencies` | `chi_square` / `fisher_exact` / `odds_ratio_with_ci` |
+| 20 | 配对数据当独立组 / 回归只报普通 SE 忽略异方差与影响点 | 检验效能与 p 值偏差、结论被个别点主导 | 按受试者配对 → 差值正态用配对 t（d_z + 差值 CI），否则 Wilcoxon；回归报告 HC3 稳健 SE、Cook 距离、条件数与标准化系数 | `paired` 分支 / `robust_hc3` / `influence` / `condition_number` |
 
 ## 使用建议
 
 - 把本表作为**检查清单**：报告里每出现一种做法，确认对应纠正是已执行还是明确说明不适用。
-- `result.json` 的 `consistency_checks` 自动检查其中可机检的 14 项（见
+- `result.json` 的 `consistency_checks` 自动检查其中可机检的 18 项（见
   `docs/statistical-methods.md` §8），`fail` 时结果降为 `partial` 并要求人工处理。
