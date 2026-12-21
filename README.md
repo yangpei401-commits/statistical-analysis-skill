@@ -8,7 +8,7 @@
 
 | 路径 | 内容 |
 |-|-|
-| `SKILL.md` | Skill 入口（约 12 KB）：最短可执行路径、支持的分析类型、硬性规则、七类情形索引、方法决策表、输出与契约、异常处理速查、自查清单、命令示例 |
+| `SKILL.md` | Skill 入口（约 13 KB）：最短可执行路径、支持的分析类型、硬性规则、七类情形索引、方法决策表、输出与契约、异常处理速查、自查清单、命令示例 |
 | `SUBMISSION.md` | 提交说明：好任务 / 好作品 / 好效果 / 评分维度对照 / 最小调用示例（含 v2.0 自检证据） |
 | `references/stats_toolkit.py` | 可 `import` 的统计引擎：读取/清洗/描述/数据字典/异常值汇总/假设检验/推断/回归（HC3·Cook·交互项）/效应量/CI/绘图/18 项审计/契约映射/中英文报告渲染 |
 | `references/run_case.py` | 一键入口：读 `case.json` 与 `task.md` → 语言自适应 → 清洗 → 分析（分组/配对/相关/回归/卡方/描述）→ 敏感性 → 自审 → 交付物 |
@@ -19,7 +19,7 @@
 | `docs/` | `statistical-methods.md`、`pitfalls.md`（20 条常见误用）、`data-dictionary-template.md`、`report-template.md`、`walkthrough.md` |
 | `benchmark/` | `compare_baseline.py` + `example_comparison.md`：误用基线 vs Skill 流程对照演示（示意，非官方评分） |
 | `tests/` | `test_stats_toolkit.py` + `test_run_case_edges.py`（共 42 项，自包含合成数据） |
-| `requirements.txt` / `.gitignore` / `.github/workflows/tests.yml` | 依赖清单 / Git 忽略规则 / GitHub Actions 自动测试 |
+| `requirements.txt` / `.gitignore` / `.github/workflows/tests.yml` | 依赖清单 / Git 忽略规则 / GitHub Actions 自动测试（公开仓库镜像为 `ci/tests.yml`，内容相同；用 `git push` 时 `.github/workflows/tests.yml` 直接生效） |
 | `GITHUB_URL.txt` / `CHANGELOG.md` / `LICENSE` | 仓库链接 / 版本记录 / MIT 许可 |
 
 ## 快速开始
