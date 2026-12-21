@@ -846,6 +846,15 @@ def linear_regression(df: pd.DataFrame, y: str, x_cols: Sequence[str], alpha: fl
         "coefficients": coef, "residual_tests": {},
     }
     try:
+        resid0 = np.asarray(model.resid, dtype=float)
+        out["rmse"] = _num(float(np.sqrt(np.mean(resid0 ** 2))), 4)
+        out["mae"] = _num(float(np.mean(np.abs(resid0))), 4)
+        out["residual_std_error"] = _num(float(np.sqrt(model.mse_resid)), 4)
+        out["aic"] = _num(float(model.aic), 2)
+        out["bic"] = _num(float(model.bic), 2)
+    except Exception:
+        pass
+    try:
         rob = model.get_robustcov_results(cov_type="HC3")
         rci = rob.conf_int(alpha=alpha)
         rob_coef = []
@@ -1634,9 +1643,11 @@ def audit_result(result: Dict) -> Dict:
         bad_range = False
         try:
             v = float(ev)
-            if en in ("r_squared", "adj_r2") or any(x in en for x in ("omega", "eta_squared", "epsilon", "cramer")):
+            # R²/η²/Cramér's V 理论上 ∈ [0,1]；adj R²、ω²、ε² 为样本估计量可为负（效应接近 0 时），允许 [-1,1]
+            if en in ("r_squared", "eta_squared") or "cramer" in en:
                 bad_range = not (0.0 <= v <= 1.0)
-            elif en in ("pearson_r", "spearman_rho", "kendall_tau", "rank_biserial_r"):
+            elif en in ("adj_r2", "pearson_r", "spearman_rho", "kendall_tau", "rank_biserial_r") \
+                    or any(x in en for x in ("omega", "epsilon")):
                 bad_range = not (-1.0 <= v <= 1.0)
         except Exception:
             bad_range = False
@@ -1709,12 +1720,34 @@ def map_contract_aliases(result: Dict, missing_fields: Sequence[str]) -> Dict[st
                 return d.get("n")
         return inf.get("n_used")
 
+    def _p_value():
+        v = inf.get("p_value")
+        if v is not None:
+            return v
+        for k in ("f_p_value", "p_value_adjusted", "p_raw"):
+            if inf.get(k) is not None:
+                return inf.get(k)
+        return None
+
+    def _test_stat():
+        v = inf.get("statistic")
+        if v is not None:
+            return v
+        for k in ("f_statistic", "r", "chi_square", "t_statistic"):
+            if inf.get(k) is not None:
+                return inf.get(k)
+        if inf.get("odds_ratio") is not None and "fisher" in str(inf.get("test", "")).lower():
+            return inf.get("odds_ratio")
+        return None
+
     aliases: Dict[str, Any] = {
         "test": inf.get("test"), "test_used": inf.get("test"), "statistical_test": inf.get("test"),
         "method": inf.get("test"), "analysis_method": inf.get("test"),
-        "statistic": inf.get("statistic"), "test_statistic": inf.get("statistic"),
-        "p_value": inf.get("p_value"), "p_value_corrected": inf.get("p_value_adjusted"),
-        "pvalue": inf.get("p_value"), "p": inf.get("p_value"),
+        "statistic": _test_stat(), "test_statistic": _test_stat(), "stat": _test_stat(),
+        "p_value": _p_value(), "p_value_corrected": inf.get("p_value_adjusted"),
+        "pvalue": _p_value(), "p": _p_value(),
+        "rmse": inf.get("rmse"), "mae": inf.get("mae"), "rse": inf.get("residual_std_error"),
+        "aic": inf.get("aic"), "bic": inf.get("bic"),
         "df": inf.get("df", inf.get("df_within")), "degrees_of_freedom": inf.get("df", inf.get("df_within")),
         "alpha": inf.get("alpha", 0.05),
         "effect_size": eff.get("value"), "effect_size_name": eff.get("name"),
@@ -1799,7 +1832,7 @@ def map_contract_aliases(result: Dict, missing_fields: Sequence[str]) -> Dict[st
         if has("pair", "pairs", "paired", "n_pairs"):
             return sa.get("n_pairs", inf.get("n_pairs"))
         if has("p_value", "pvalue", "p_val", "pval", "pvalues") or "p" in toks or key in ("sig", "significance"):
-            return inf.get("p_value")
+            return _p_value()
         if has("posthoc", "post_hoc", "pairwise"):
             return inf.get("posthoc")
         if has("coef", "coefficients", "beta", "betas", "parameter", "parameters"):
@@ -1813,7 +1846,10 @@ def map_contract_aliases(result: Dict, missing_fields: Sequence[str]) -> Dict[st
                 or "approach" in toks) and "statistic" not in toks:
             return inf.get("test")
         if "statistic" in toks or "stat" in toks or "stats" in toks or key.endswith("_statistic"):
-            return inf.get("statistic")
+            return _test_stat()
+        if key in ("rmse", "mae", "rse", "residual_standard_error", "aic", "bic"):
+            return {"rmse": inf.get("rmse"), "mae": inf.get("mae"), "rse": inf.get("residual_std_error"),
+                    "aic": inf.get("aic"), "bic": inf.get("bic")}
         if has("confidence", "interval", "intervals") or "ci" in toks:
             return result.get("confidence_intervals")
         if has("effect", "effects"):
